@@ -1,6 +1,7 @@
 // __tests__/care/CartReviewScreen.test.js
 import React from 'react';
 import { Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 
 const mockV4 = jest.fn(() => 'fixed-cart-key');
@@ -36,8 +37,10 @@ const successData = (checkoutUrl) => ({
   warnings: [],
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  // Cart 복구 기록이 테스트 간에 새지 않도록 매번 비운다.
+  await AsyncStorage.clear();
   mockV4.mockReset();
   mockV4.mockReturnValue('fixed-cart-key');
   jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(true);
@@ -110,7 +113,7 @@ describe('CartReviewScreen', () => {
     );
   });
 
-  test('Cart 재진입(재mount) 시 새 cartCreateKey 사용(이전 stale key 미재사용)', async () => {
+  test('같은 제안으로 재진입하면 저장된 cartCreateKey 를 재사용한다(중복 Cart 생성 방지)', async () => {
     mockV4.mockReturnValueOnce('cart-key-1').mockReturnValueOnce('cart-key-2');
     createShopifyCart.mockResolvedValue(successData('https://checkout.invalid/abc'));
 
@@ -120,12 +123,33 @@ describe('CartReviewScreen', () => {
     first.unmount();
 
     const second = renderScreen();
+    // 복구 기록이 로드되면 '이전 장바구니 불러오기' 가 나타난다.
+    await waitFor(() => second.getByText('이전 장바구니 불러오기'));
+    fireEvent.press(second.getByText('Shopify 장바구니 만들기'));
+    await waitFor(() => expect(createShopifyCart).toHaveBeenCalledTimes(2));
+
+    // 같은 세션/같은 제안이므로 동일 Idempotency-Key 로 서버가 결과를 재현한다.
+    expect(createShopifyCart.mock.calls[1][2]).toBe(createShopifyCart.mock.calls[0][2]);
+    expect(createShopifyCart.mock.calls[0][2]).toBe('cart-key-1');
+  });
+
+  test('제안이 바뀌면 저장된 key 를 재사용하지 않는다(stale key 미재사용)', async () => {
+    mockV4.mockReturnValueOnce('cart-key-1').mockReturnValueOnce('cart-key-2');
+    createShopifyCart.mockResolvedValue(successData('https://checkout.invalid/abc'));
+
+    const first = renderScreen();
+    fireEvent.press(first.getByText('Shopify 장바구니 만들기'));
+    await waitFor(() => expect(createShopifyCart).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // proposalHash 가 다르면 복구 대상이 아니다.
+    const second = renderScreen({ ...baseParams, proposalHash: 'g'.repeat(64) });
+    expect(second.queryByText('이전 장바구니 불러오기')).toBeNull();
     fireEvent.press(second.getByText('Shopify 장바구니 만들기'));
     await waitFor(() => expect(createShopifyCart).toHaveBeenCalledTimes(2));
 
     expect(createShopifyCart.mock.calls[0][2]).toBe('cart-key-1');
     expect(createShopifyCart.mock.calls[1][2]).toBe('cart-key-2');
-    expect(createShopifyCart.mock.calls[0][2]).not.toBe(createShopifyCart.mock.calls[1][2]);
   });
 
   test('SHOPIFY_CART_IN_PROGRESS → 안내, 자동 재시도 없음', async () => {
@@ -143,6 +167,10 @@ describe('CartReviewScreen', () => {
     await waitFor(() => getByText('결과를 확인하지 못했어요.'));
     expect(queryByText('결제 진행')).toBeNull();
     expect(queryByText('다시 시도')).toBeNull();
+    expect(queryByText('이전 장바구니 불러오기')).toBeNull();
+    // 새 Cart 를 만들 수 있는 버튼 자체가 없어야 한다.
+    expect(queryByText('Shopify 장바구니 만들기')).toBeNull();
+    expect(getByText(/중복 생성을 막기 위해/)).toBeTruthy();
   });
 
   test('성공 시 예상 금액/통화/disclaimer 표시, checkout URL 문자열 미노출', async () => {
@@ -161,11 +189,19 @@ describe('CartReviewScreen', () => {
     const { getByText } = renderScreen();
     fireEvent.press(getByText('Shopify 장바구니 만들기'));
     await waitFor(() => getByText('결제 진행'));
+
+    // 1탭: 아직 열지 않고 확인 문구만 노출한다.
     fireEvent.press(getByText('결제 진행'));
+    await waitFor(() => getByText(/아직 주문이나 결제가 이루어진 것은 아니며/));
+    expect(Linking.openURL).not.toHaveBeenCalled();
+
+    // 2탭: 명시적 확인 후에만 연다.
+    fireEvent.press(getByText('결제 페이지 열기'));
     await waitFor(() =>
       expect(Linking.openURL).toHaveBeenCalledWith('https://checkout.invalid/abc'),
     );
     expect(Linking.canOpenURL).toHaveBeenCalledWith('https://checkout.invalid/abc');
+    expect(Linking.openURL).toHaveBeenCalledTimes(1);
   });
 
   test('http checkout URL은 거부(결제 진행 버튼 없음)', async () => {

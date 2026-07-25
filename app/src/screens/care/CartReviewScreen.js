@@ -21,6 +21,7 @@ import uuid from 'react-native-uuid';
 
 import { createShopifyCart } from '../../services/agentService';
 import { isSafeCheckoutUrl } from '../../utils/checkoutUrl';
+import { saveCartAttempt, loadCartAttempt, clearCartAttempt } from '../../utils/cartRecovery';
 
 // 같은 key로 수동 재시도가 안전한 오류(멱등 재현 or 순수 네트워크성)
 const RETRY_SAME_KEY_CODES = new Set([
@@ -30,18 +31,28 @@ const RETRY_SAME_KEY_CODES = new Set([
   'INVALID_RESPONSE',
 ]);
 
+// 결과를 알 수 없는 상태. Cart 가 실제로 만들어졌을 수 있으므로 절대 재시도하지 않는다.
+const OUTCOME_UNKNOWN_CODES = new Set([
+  'SHOPIFY_CART_OUTCOME_UNKNOWN',
+  'SHOPIFY_CART_ABORTED_BEFORE_DISPATCH',
+]);
+
 export default function CartReviewScreen({ route, navigation }) {
   const sessionId = route?.params?.sessionId;
   const proposalHash = route?.params?.proposalHash;
   const selectedItems = route?.params?.selectedItems || [];
 
-  const [phase, setPhase] = useState('review'); // review | submitting | success | error
+  const [phase, setPhase] = useState('review'); // review | submitting | success | error | unknown
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null); // { code, message }
   const [openError, setOpenError] = useState(null);
+  // 이전에 만든 Cart 를 서버에서 그대로 재현할 수 있는 상태인지
+  const [recoverable, setRecoverable] = useState(false);
+  const [confirmingOpen, setConfirmingOpen] = useState(false);
 
   const cartCreateKeyRef = useRef(null); // 논리적 Cart 요청 동안 동일 유지
   const submittingRef = useRef(false); // 동기 이중 탭 가드
+  const openingRef = useRef(false); // 결제 페이지 이중 오픈 가드
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -50,6 +61,26 @@ export default function CartReviewScreen({ route, navigation }) {
       mountedRef.current = false;
     };
   }, []);
+
+  // 화면 재진입/앱 재시작 복구:
+  // checkout_url 을 저장하지 않고, 서버가 같은 Idempotency-Key 로 결과를 그대로
+  // 재현해 준다는 성질만 이용한다. 여기서는 자동으로 POST 하지 않고
+  // "불러오기" 버튼만 노출한다(사용자 의도 없이 네트워크 요청을 보내지 않기 위함).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!sessionId || !proposalHash) return;
+      const saved = await loadCartAttempt({ sessionId, proposalHash });
+      if (cancelled || !mountedRef.current) return;
+      if (saved && saved.cartCreateKey) {
+        cartCreateKeyRef.current = saved.cartCreateKey;
+        setRecoverable(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, proposalHash]);
 
   const submitCart = async () => {
     // 동기 가드: 빠른 이중 탭에도 POST는 1회만.
@@ -70,6 +101,16 @@ export default function CartReviewScreen({ route, navigation }) {
       quantity: it.quantity,
     }));
 
+    // 요청을 보내기 "전에" 복구 정보를 저장한다. 응답을 받지 못한 채 앱이
+    // 종료돼도 같은 key 로 결과를 재현할 수 있어야 하기 때문이다.
+    // checkout_url / cart id / 금액은 저장하지 않는다.
+    await saveCartAttempt({
+      sessionId,
+      cartCreateKey: cartCreateKeyRef.current,
+      proposalHash,
+      items,
+    });
+
     try {
       const data = await createShopifyCart(
         sessionId,
@@ -79,21 +120,40 @@ export default function CartReviewScreen({ route, navigation }) {
       if (!mountedRef.current) return;
       setResult(data || null);
       setPhase('success');
+      setRecoverable(false);
     } catch (e) {
       if (!mountedRef.current) return;
       setError({ code: e.errorCode, message: e.message });
-      setPhase('error');
+      setPhase(OUTCOME_UNKNOWN_CODES.has(e.errorCode) ? 'unknown' : 'error');
     } finally {
       submittingRef.current = false;
     }
   };
 
+  // 이전 시도 복구: 새 Cart 를 만드는 게 아니라, 저장해 둔 같은 Idempotency-Key 로
+  // 서버가 기존 결과를 재현하게 한다(Shopify 재호출 0회).
+  const recoverCart = () => {
+    if (!cartCreateKeyRef.current) return;
+    submitCart();
+  };
+
   const openCheckout = async () => {
+    // 동기 가드: 빠른 이중 탭에도 openURL 은 1회만. (Cart 재생성과는 무관)
+    if (openingRef.current) return;
+
     const url = result && result.checkout_url;
     if (!isSafeCheckoutUrl(url)) {
       setOpenError('결제 페이지 주소를 확인할 수 없어요.');
       return;
     }
+
+    // 외부 브라우저로 나가기 전에 사용자에게 한 번 명시적으로 확인받는다.
+    if (!confirmingOpen) {
+      setConfirmingOpen(true);
+      return;
+    }
+
+    openingRef.current = true;
     try {
       const can = await Linking.canOpenURL(url);
       if (!can) {
@@ -101,9 +161,15 @@ export default function CartReviewScreen({ route, navigation }) {
         return;
       }
       await Linking.openURL(url);
+      // 결제 페이지를 연 뒤에는 복구 기록을 정리한다.
+      // (같은 Cart 를 다시 만들 이유가 없다)
+      await clearCartAttempt();
     } catch (e) {
       // URL 문자열은 로그하지 않는다.
       setOpenError('결제 페이지를 여는 중 문제가 발생했어요.');
+    } finally {
+      openingRef.current = false;
+      if (mountedRef.current) setConfirmingOpen(false);
     }
   };
 
@@ -147,17 +213,70 @@ export default function CartReviewScreen({ route, navigation }) {
             </Text>
           )}
 
-          {!!openError && <Text style={styles.errorText}>{openError}</Text>}
+          {!!openError && (
+            <Text style={styles.errorText} accessibilityLiveRegion="assertive">
+              {openError}
+            </Text>
+          )}
+
+          {confirmingOpen && (
+            <Text style={styles.confirmNote} accessibilityLiveRegion="polite">
+              Shopify 결제 페이지를 브라우저에서 엽니다. 아직 주문이나 결제가 이루어진 것은
+              아니며, 결제는 그 페이지에서 직접 진행하셔야 합니다.
+            </Text>
+          )}
         </ScrollView>
 
         <View style={styles.footer}>
           {checkoutOpenable ? (
-            <TouchableOpacity style={styles.primaryButton} onPress={openCheckout}>
-              <Text style={styles.primaryButtonText}>결제 진행</Text>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={openCheckout}
+              accessibilityRole="button"
+              accessibilityLabel={confirmingOpen ? '결제 페이지 열기' : '결제 진행'}
+              accessibilityHint="Shopify 결제 페이지를 브라우저에서 엽니다. 주문이나 결제가 바로 이루어지지는 않습니다"
+            >
+              <Text style={styles.primaryButtonText}>
+                {confirmingOpen ? '결제 페이지 열기' : '결제 진행'}
+              </Text>
             </TouchableOpacity>
           ) : (
-            <Text style={styles.errorText}>결제 페이지를 여는 중 문제가 발생했어요.</Text>
+            <Text style={styles.errorText} accessibilityLiveRegion="assertive">
+              결제 페이지를 여는 중 문제가 발생했어요.
+            </Text>
           )}
+        </View>
+      </View>
+    );
+  }
+
+  // 결과 불명 상태: Cart 가 실제로 만들어졌을 수 있다. 절대 새로 만들지 않는다.
+  if (phase === 'unknown') {
+    return (
+      <View style={styles.container}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.title}>결과를 확인하지 못했어요</Text>
+          <Text style={styles.errorText} accessibilityLiveRegion="assertive">
+            {(error && error.message) || '결과를 확인하지 못했어요.'}
+          </Text>
+          <Text style={styles.errorText}>
+            장바구니가 실제로 만들어졌을 수도 있어요. 중복 생성을 막기 위해 이 화면에서는
+            다시 시도하지 않습니다.
+          </Text>
+          <Text style={styles.subtitle}>
+            잠시 후 같은 추천 화면으로 다시 들어오면 이전 요청 결과를 그대로 불러올 수 있어요.
+            문제가 계속되면 고객센터로 문의해 주세요.
+          </Text>
+        </ScrollView>
+        <View style={styles.footer}>
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="돌아가기"
+          >
+            <Text style={styles.secondaryButtonText}>돌아가기</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -174,12 +293,17 @@ export default function CartReviewScreen({ route, navigation }) {
       <View style={styles.container}>
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.title}>장바구니를 만들지 못했어요</Text>
-          <Text style={styles.errorText}>{message}</Text>
+          <Text style={styles.errorText} accessibilityLiveRegion="assertive">
+            {message}
+          </Text>
         </ScrollView>
         <View style={styles.footer}>
           {isStale && (
             <TouchableOpacity
               style={styles.primaryButton}
+              accessibilityRole="button"
+              accessibilityLabel="추천 다시 보기"
+              accessibilityHint="상품 추천을 다시 불러와 최신 제안으로 진행합니다"
               onPress={() =>
                 // 추천 화면으로 돌아가 재조회를 강제한다(refreshToken 변경).
                 // 세션은 유지되고 추천 GET만 다시 호출된다. 이후 CartReview 재진입은
@@ -195,11 +319,22 @@ export default function CartReviewScreen({ route, navigation }) {
             </TouchableOpacity>
           )}
           {canRetry && (
-            <TouchableOpacity style={styles.primaryButton} onPress={submitCart}>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={submitCart}
+              accessibilityRole="button"
+              accessibilityLabel="다시 시도"
+              accessibilityHint="같은 요청 키로 다시 시도하므로 장바구니가 중복 생성되지 않습니다"
+            >
               <Text style={styles.primaryButtonText}>다시 시도</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={styles.secondaryButton} onPress={() => navigation.goBack()}>
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="돌아가기"
+          >
             <Text style={styles.secondaryButtonText}>돌아가기</Text>
           </TouchableOpacity>
         </View>
@@ -223,16 +358,42 @@ export default function CartReviewScreen({ route, navigation }) {
             <Text style={styles.reviewQty}>수량 {it.quantity}</Text>
           </View>
         ))}
+
+        {recoverable && !submitting && (
+          <Text style={styles.confirmNote} accessibilityLiveRegion="polite">
+            이 추천으로 만든 장바구니 기록이 있어요. 새로 만들지 않고 이전 결과를 그대로
+            불러올 수 있습니다.
+          </Text>
+        )}
       </ScrollView>
 
       <View style={styles.footer}>
+        {recoverable && (
+          <TouchableOpacity
+            style={[styles.secondaryButton, submitting && styles.buttonDisabled]}
+            onPress={recoverCart}
+            disabled={submitting}
+            accessibilityRole="button"
+            accessibilityLabel="이전 장바구니 불러오기"
+            accessibilityState={{ disabled: submitting, busy: submitting }}
+            accessibilityHint="새로 만들지 않고 이전에 만든 장바구니 결과를 다시 가져옵니다"
+          >
+            <Text style={styles.secondaryButtonText}>이전 장바구니 불러오기</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={[styles.primaryButton, submitting && styles.buttonDisabled]}
           onPress={submitCart}
           disabled={submitting}
+          accessibilityRole="button"
+          accessibilityLabel="Shopify 장바구니 만들기"
+          accessibilityState={{ disabled: submitting, busy: submitting }}
+          accessibilityHint={
+            submitting ? '장바구니를 만드는 중입니다' : '선택한 상품으로 Shopify 장바구니를 만듭니다'
+          }
         >
           {submitting ? (
-            <ActivityIndicator color="#ffffff" />
+            <ActivityIndicator color="#ffffff" accessibilityLabel="장바구니 생성 중" />
           ) : (
             <Text style={styles.primaryButtonText}>Shopify 장바구니 만들기</Text>
           )}
@@ -286,7 +447,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   primaryButtonText: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
-  secondaryButton: { paddingVertical: 12, alignItems: 'center', marginTop: 8 },
+  // 최소 터치 영역 48dp 확보
+  secondaryButton: {
+    minHeight: 48,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  confirmNote: {
+    fontSize: 13,
+    color: '#1d4ed8',
+    lineHeight: 19,
+    marginTop: 14,
+    padding: 12,
+    backgroundColor: '#eff6ff',
+    borderRadius: 8,
+  },
   secondaryButtonText: { color: '#6b7280', fontSize: 14, fontWeight: '600' },
   buttonDisabled: { backgroundColor: '#9ca3af' },
 });
