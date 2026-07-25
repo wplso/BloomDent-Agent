@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="BloomDent 치아 분할 및 충치 의심 분석 데모" />
+    <title>BloomDent AI Scan</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="BloomDent 홈">
+          <span class="brand-mark" aria-hidden="true">B</span>
+          <span>BloomDent <b>AI</b></span>
+        </a>
+        <div class="server-state" id="serverState">
+          <span class="state-dot"></span>
+          <span>모델 확인 중</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="eyebrow"><span></span> MOBILE DENTAL SCREENING</div>
+          <h1>세 장의 사진으로<br /><em>치아 상태를 한눈에.</em></h1>
+          <p>정면·상악·하악 사진을 올리면 AI가 치아를 분리하고 각 치아의 충치 의심 확률을 계산합니다.</p>
+          <div class="legend" aria-label="분석 결과 범례">
+            <span><i class="normal-dot"></i> 정상 판정</span>
+            <span><i class="caries-dot"></i> 충치 의심</span>
+          </div>
+        </section>
+
+        <section class="workspace" aria-labelledby="uploadTitle">
+          <div class="section-heading">
+            <div>
+              <span class="step">01</span>
+              <h2 id="uploadTitle">구강 사진 업로드</h2>
+            </div>
+            <p>JPG, PNG, WEBP · 장당 최대 15MB</p>
+          </div>
+
+          <div class="upload-grid" id="uploadGrid">
+            <article class="upload-card" data-position="front">
+              <input type="file" id="frontFile" accept="image/jpeg,image/png,image/webp" hidden />
+              <button class="dropzone" type="button" data-file-trigger="frontFile">
+                <span class="view-number">01</span>
+                <span class="view-icon front-icon" aria-hidden="true"></span>
+                <strong>정면</strong>
+                <small>Front view</small>
+                <span class="upload-hint">사진 선택</span>
+              </button>
+              <div class="preview-wrap" hidden>
+                <img class="preview" alt="정면 사진 미리보기" />
+                <button class="replace-button" type="button" data-file-trigger="frontFile">교체</button>
+              </div>
+            </article>
+
+            <article class="upload-card" data-position="upper">
+              <input type="file" id="upperFile" accept="image/jpeg,image/png,image/webp" hidden />
+              <button class="dropzone" type="button" data-file-trigger="upperFile">
+                <span class="view-number">02</span>
+                <span class="view-icon upper-icon" aria-hidden="true"></span>
+                <strong>상악</strong>
+                <small>Upper arch</small>
+                <span class="upload-hint">사진 선택</span>
+              </button>
+              <div class="preview-wrap" hidden>
+                <img class="preview" alt="상악 사진 미리보기" />
+                <button class="replace-button" type="button" data-file-trigger="upperFile">교체</button>
+              </div>
+            </article>
+
+            <article class="upload-card" data-position="lower">
+              <input type="file" id="lowerFile" accept="image/jpeg,image/png,image/webp" hidden />
+              <button class="dropzone" type="button" data-file-trigger="lowerFile">
+                <span class="view-number">03</span>
+                <span class="view-icon lower-icon" aria-hidden="true"></span>
+                <strong>하악</strong>
+                <small>Lower arch</small>
+                <span class="upload-hint">사진 선택</span>
+              </button>
+              <div class="preview-wrap" hidden>
+                <img class="preview" alt="하악 사진 미리보기" />
+                <button class="replace-button" type="button" data-file-trigger="lowerFile">교체</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="action-row">
+            <p id="selectionStatus">분석하려면 사진 세 장을 모두 선택해 주세요.</p>
+            <button id="analyzeButton" class="analyze-button" type="button" disabled>
+              <span>AI 분석 시작</span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5" /></svg>
+            </button>
+          </div>
+        </section>
+
+        <section class="progress-panel" id="progressPanel" hidden aria-live="polite">
+          <div class="scan-orbit"><span></span></div>
+          <div>
+            <span class="step">02</span>
+            <h2>AI가 치아를 분석하고 있습니다</h2>
+            <p id="progressText">모델을 준비하는 중입니다…</p>
+          </div>
+          <div class="progress-track"><span id="progressBar"></span></div>
+        </section>
+
+        <section class="results-section" id="resultsSection" hidden aria-labelledby="resultTitle">
+          <div class="section-heading results-heading">
+            <div>
+              <span class="step">03</span>
+              <h2 id="resultTitle">분석 결과</h2>
+            </div>
+            <button id="resetButton" class="reset-button" type="button">새로 분석하기</button>
+          </div>
+
+          <div class="summary-grid" id="summaryGrid"></div>
+          <div class="result-tabs" id="resultTabs" role="tablist"></div>
+          <div id="resultContent"></div>
+
+          <aside class="notice">
+            <span>!</span>
+            <p><strong>의료 안내</strong> 이 결과는 AI 기반 선별 보조 정보이며 전문적인 치과 진단을 대체하지 않습니다. 충치 의심 결과가 있거나 증상이 지속되면 치과에 방문하세요.</p>
+          </aside>
+        </section>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="alert" hidden></div>
+  </body>
+</html>

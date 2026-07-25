@@ -1,0 +1,7 @@
+.git
+.venv
+__pycache__
+*.pyc
+BloomDent-backend-reference
+notebooks
+outputs

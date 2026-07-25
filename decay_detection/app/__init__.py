@@ -1,0 +1,1 @@
+"""BloomDent FastAPI inference service."""
