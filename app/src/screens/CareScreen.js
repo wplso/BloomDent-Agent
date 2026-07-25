@@ -12,6 +12,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Config from 'react-native-config';
 
+import { getCoreAccessToken } from '../services/authToken';
 import SurveyComponent from '../components/SurveyComponent';
 import PhotoAnalysisComponent from '../components/PhotoAnalysisComponent';
 import OralCareRecordComponent from '../components/OralCareRecordComponent';
@@ -181,9 +182,19 @@ export default function CareScreen({ route, navigation }) {
     setCombinedResult(null);
 
     try {
+      // POST /ai/combined-analysis 는 JWT 인증이 필요하다. 서버는 body 의
+      // user_id 를 무시하고 토큰의 사용자만 신뢰한다(호환을 위해 필드는 유지).
+      const accessToken = await getCoreAccessToken();
+      if (!accessToken) {
+        throw new Error('로그인이 필요합니다. 다시 로그인해 주세요.');
+      }
+
       const res = await fetch(`${BACKEND_BASE_URL}/api/ai/combined-analysis`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: JSON.stringify({
           user_id: userId,
           survey_session_id: surveySessionId,

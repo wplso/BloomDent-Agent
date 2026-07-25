@@ -1,6 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../config/database');
+const { authenticateAccessToken, requireSelfUser, resolveAuthenticatedUserId } = require('../middleware/coreAuth');
+
+// /user/:userId 계열은 전부 '본인 데이터'다. JWT 인증 + path userId 자기 자신 확인을
+// 라우트에 선적용하고, 핸들러는 req.params 가 아니라 인증 사용자 ID만 쓴다.
+const selfUserOnly = [authenticateAccessToken, requireSelfUser('userId')];
 
 // 카테고리 정의
 const CATEGORIES = [
@@ -13,9 +18,9 @@ const CATEGORIES = [
 ];
 
 // 사용자 점수 조회
-router.get('/user/:userId', async (req, res) => {
+router.get('/user/:userId', selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
 
     // 사용자 확인
     const [users] = await pool.query(
@@ -97,11 +102,11 @@ router.get('/user/:userId', async (req, res) => {
 });
 
 // 점수 입력/수정
-router.post('/user/:userId', async (req, res) => {
+router.post('/user/:userId', selfUserOnly, async (req, res) => {
   const connection = await pool.getConnection();
   
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
     const { category_scores, session_id } = req.body;
 
     if (!category_scores) {
@@ -261,11 +266,11 @@ router.post('/user/:userId', async (req, res) => {
 });
 
 // 점수 삭제 (초기화)
-router.delete('/user/:userId', async (req, res) => {
+router.delete('/user/:userId', selfUserOnly, async (req, res) => {
   const connection = await pool.getConnection();
   
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
 
     await connection.beginTransaction();
 
@@ -337,9 +342,9 @@ router.delete('/user/:userId', async (req, res) => {
 });
 
 // 점수 이력 조회
-router.get('/user/:userId/history', async (req, res) => {
+router.get('/user/:userId/history', selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
     const { limit = 10, offset = 0 } = req.query;
 
     const [history] = await pool.query(
@@ -435,9 +440,9 @@ router.get('/categories', (req, res) => {
 });
 
 // 꺽은선 그래프용 점수 이력 조회
-router.get('/user/:userId/chart', async (req, res) => {
+router.get('/user/:userId/chart', selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
 
     // 사용자 확인
     const [users] = await pool.query(

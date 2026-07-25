@@ -3,6 +3,11 @@ const express = require('express');
 const router = express.Router();
 const { pool } = require('../config/database');
 const { v4: uuidv4 } = require('uuid');
+const { authenticateAccessToken, requireSelfUser, resolveAuthenticatedUserId } = require('../middleware/coreAuth');
+
+// 설문 응답은 사용자 소유 데이터다. body 의 user_id 는 호환을 위해 계속 받을 수
+// 있지만 서버는 신뢰하지 않고 JWT 의 사용자 ID 만 쓴다.
+const selfUserOnly = [authenticateAccessToken, requireSelfUser('userId')];
 
 /**
  * 카테고리 상수 (DB enum 기준)
@@ -280,13 +285,15 @@ router.get('/start', async (req, res) => {
  *      ]
  *    }
  */
-router.post('/submit', async (req, res) => {
+router.post('/submit', authenticateAccessToken, async (req, res) => {
   const connection = await pool.getConnection();
 
   try {
-    const { user_id, session_id, answers } = req.body;
+    // body 의 user_id 는 무시한다(위조 방지). 인증 사용자만 신뢰한다.
+    const user_id = resolveAuthenticatedUserId(req);
+    const { session_id, answers } = req.body;
 
-    if (!user_id || !session_id || !Array.isArray(answers) || answers.length === 0) {
+    if (!session_id || !Array.isArray(answers) || answers.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'user_id, session_id, answers는 필수입니다.',
@@ -395,16 +402,18 @@ router.post('/submit', async (req, res) => {
  *    POST /api/survey/calculate
  *    - SurveyComponent 는 사용하지 않지만, 디버깅/관리용으로 남겨둠
  */
-router.post('/calculate', async (req, res) => {
+router.post('/calculate', authenticateAccessToken, async (req, res) => {
   const connection = await pool.getConnection();
 
   try {
-    const { user_id, session_id } = req.body;
+    // body 의 user_id 는 무시한다(위조 방지). 인증 사용자만 신뢰한다.
+    const user_id = resolveAuthenticatedUserId(req);
+    const { session_id } = req.body;
 
-    if (!user_id || !session_id) {
+    if (!session_id) {
       return res.status(400).json({
         success: false,
-        message: 'user_id와 session_id는 필수입니다.',
+        message: 'session_id는 필수입니다.',
       });
     }
 
@@ -461,9 +470,9 @@ router.post('/calculate', async (req, res) => {
 /**
  * 4. 사용자의 설문 응답 이력 조회
  */
-router.get('/responses/:userId', async (req, res) => {
+router.get('/responses/:userId', selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
     const { session_id } = req.query;
 
     let query = `

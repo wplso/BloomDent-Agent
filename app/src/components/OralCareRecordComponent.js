@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Linking,
 } from 'react-native';
+import { getCoreAccessToken } from '../services/authToken';
 
 // 안드로이드에서 LayoutAnimation 활성화
 if (
@@ -62,8 +63,15 @@ export default function OralCareRecordComponent({
       setLoadingId(sessionId);
       setErrorMap(prev => ({ ...prev, [sessionId]: null }));
 
+      // GET /survey-detail/detail/:id 는 JWT 인증이 필요하다(타인 세션은 404).
+      const accessToken = await getCoreAccessToken();
+      if (!accessToken) {
+        throw new Error('로그인이 필요합니다. 다시 로그인해 주세요.');
+      }
+
       const res = await fetch(
         `${backendBaseUrl}/api/survey-detail/detail/${sessionId}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
       );
       const json = await res.json();
 

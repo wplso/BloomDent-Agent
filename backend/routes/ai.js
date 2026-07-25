@@ -5,7 +5,16 @@ const { generateOralCareTip } = require("../services/oralTipsService");
 const { parseCavityLocations } = require("../utils/parseCavityLocations");
 const { pool } = require("../config/database");
 
+const {
+  authenticateAccessToken,
+  resolveAuthenticatedUserId,
+} = require('../middleware/coreAuth');
+
 const router = express.Router();
+
+// 설문/사진 기반 AI 분석은 전부 사용자 소유 의료 데이터다.
+// body 의 user_id / query 의 user_id 는 호환을 위해 계속 받을 수 있지만
+// 서버는 신뢰하지 않고 JWT 의 사용자 ID 만 쓴다.
 const IS_DEV = process.env.NODE_ENV === "development";
 
 /**
@@ -112,13 +121,15 @@ router.get("/today-tip", async (req, res) => {
 // 1) 설문 결과 분석 API
 // POST /api/ai/survey-analysis
 // -----------------------------------------------------
-router.post("/survey-analysis", async (req, res) => {
-  const { user_id, survey_session_id } = req.body;
+router.post("/survey-analysis", authenticateAccessToken, async (req, res) => {
+  // body 의 user_id 는 무시한다(위조 방지).
+  const user_id = resolveAuthenticatedUserId(req);
+  const { survey_session_id } = req.body;
 
-  if (!user_id || !survey_session_id) {
+  if (!survey_session_id) {
     return res.status(400).json({
       success: false,
-      message: "user_id와 survey_session_id는 필수입니다.",
+      message: "survey_session_id는 필수입니다.",
     });
   }
 
@@ -211,13 +222,15 @@ ${JSON.stringify(responses, null, 2)}
 //   설문 응답 + 구강사진 AI 분석을 합쳐 LLM에 한 번에 보내는 통합 분석
 //   body: { user_id, survey_session_id, history_id }
 // -----------------------------------------------------
-router.post("/combined-analysis", async (req, res) => {
-  const { user_id, survey_session_id, history_id } = req.body;
+router.post("/combined-analysis", authenticateAccessToken, async (req, res) => {
+  // body 의 user_id 는 무시한다(위조 방지).
+  const user_id = resolveAuthenticatedUserId(req);
+  const { survey_session_id, history_id } = req.body;
 
-  if (!user_id || !survey_session_id || !history_id) {
+  if (!survey_session_id || !history_id) {
     return res.status(400).json({
       success: false,
-      message: "user_id, survey_session_id, history_id는 모두 필수입니다.",
+      message: "survey_session_id와 history_id는 필수입니다.",
     });
   }
 
@@ -377,13 +390,15 @@ ${JSON.stringify(imageRecords, null, 2)}
 // 2) 구강 용품 추천 API
 // POST /api/ai/recommendations
 // -------------------------------------------
-router.post("/recommendations", async (req, res) => {
-  const { user_id, survey_session_id } = req.body;
+router.post("/recommendations", authenticateAccessToken, async (req, res) => {
+  // body 의 user_id 는 무시한다(위조 방지).
+  const user_id = resolveAuthenticatedUserId(req);
+  const { survey_session_id } = req.body;
 
-  if (!user_id || !survey_session_id) {
+  if (!survey_session_id) {
     return res.status(400).json({
       success: false,
-      message: "user_id와 survey_session_id는 필수입니다.",
+      message: "survey_session_id는 필수입니다.",
     });
   }
 
@@ -493,13 +508,15 @@ ${JSON.stringify(responses, null, 2)}
 // POST /api/ai/image-analysis
 // body: { user_id, history_id }
 // -----------------------------------------------------
-router.post("/image-analysis", async (req, res) => {
-  const { user_id, history_id } = req.body;
+router.post("/image-analysis", authenticateAccessToken, async (req, res) => {
+  // body 의 user_id 는 무시한다(위조 방지).
+  const user_id = resolveAuthenticatedUserId(req);
+  const { history_id } = req.body;
 
-  if (!user_id || !history_id) {
+  if (!history_id) {
     return res.status(400).json({
       success: false,
-      message: "user_id와 history_id는 필수입니다.",
+      message: "history_id는 필수입니다.",
     });
   }
 
@@ -685,14 +702,15 @@ ${JSON.stringify(
 // GET /api/ai/image-analysis/history/:historyId?user_id=8
 //   → DB에 이미 저장된 값(Flask 분석 + Gemini 요약)을 그대로 반환
 // -----------------------------------------------------
-router.get("/image-analysis/history/:historyId", async (req, res) => {
+router.get("/image-analysis/history/:historyId", authenticateAccessToken, async (req, res) => {
   const { historyId } = req.params;
-  const user_id = req.query.user_id; // RN에서 쿼리로 같이 넘겨주는 형태
+  // query 의 user_id 는 무시한다(위조 방지). 호환을 위해 앱이 계속 보낼 수 있다.
+  const user_id = resolveAuthenticatedUserId(req);
 
-  if (!historyId || !user_id) {
+  if (!historyId) {
     return res.status(400).json({
       success: false,
-      message: "historyId(path)와 user_id(query)는 필수입니다.",
+      message: "historyId(path)는 필수입니다.",
     });
   }
 

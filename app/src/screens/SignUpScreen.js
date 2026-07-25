@@ -70,7 +70,14 @@ const SignUpScreen = ({ onSignUpComplete, onBackToLogin }) => {
       // 회원가입 API 호출 (설문 답변 없이)
       const response = await register(signUpData);
       
+      if (!response.success) {
+        // 토큰 저장 실패 등으로 로그인 상태로 전환할 수 없는 경우.
+        throw new Error(response.message || '회원가입에 실패했습니다.');
+      }
+
       if (response.success) {
+        // access_token 과 user_id 저장은 authService.register() 안에서
+        // 원자적으로 끝난 뒤에만 여기 도달한다.
         Alert.alert('성공', '회원가입이 완료되었습니다.', [
           {
             text: '확인',

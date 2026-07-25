@@ -4,6 +4,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const { testConnection } = require('./config/database');
+const { assertJwtConfigured } = require('./auth/jwtService');
+const { assertAgentAuthConfigured } = require('./middleware/agentAuth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -77,9 +79,23 @@ app.use((err, req, res, next) => {
 
 // 서버 시작
 const startServer = async () => {
+  // 인증 설정 사전 검증 (fail-fast).
+  //  - production: JWT_SECRET 누락/짧음 → 기동 실패, demo-token 모드 → 기동 실패
+  //  - development/test: 경고만 남기고 진행(값은 절대 출력하지 않는다)
+  try {
+    assertAgentAuthConfigured();
+    const jwtCheck = assertJwtConfigured();
+    if (!jwtCheck.ok) {
+      console.warn('⚠️  JWT_SECRET 설정이 올바르지 않습니다(최소 32자). 로그인/Agent 인증이 실패합니다.');
+    }
+  } catch (error) {
+    console.error('❌ 인증 설정 오류로 서버를 기동하지 않습니다:', error.message);
+    process.exit(1);
+  }
+
   // DB 연결 테스트
   await testConnection();
-  
+
   app.listen(PORT, () => {
     console.log(`🚀 서버가 포트 ${PORT}에서 실행중입니다.`);
     console.log(`📍 http://localhost:${PORT}`);

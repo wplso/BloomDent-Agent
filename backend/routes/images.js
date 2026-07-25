@@ -7,6 +7,12 @@ const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { authenticateAccessToken, requireSelfUser, resolveAuthenticatedUserId } = require('../middleware/coreAuth');
+
+// 구강 사진과 분석 결과는 의료 데이터다. 기존에는 body 의 user_id / path 의
+// historyId / image id 만으로 조회·삭제가 가능했으므로(IDOR), JWT 인증을 요구하고
+// SQL WHERE 에도 user_id 를 반드시 함께 건다. 타인 자원은 404 로 숨긴다.
+const selfUserOnly = [authenticateAccessToken, requireSelfUser('userId')];
 const pendingGeminiSummaries = new Set(); // Gemini 요약 중복 방지용 세트
 // AI 서버 URL (환경 변수에서 가져오기)
 const AI_SERVER_URL = process.env.AI_SERVER_URL || "http://localhost:5000";
@@ -90,11 +96,13 @@ async function getOrCreateHistoryId(userId) {
 }
 
 // 사진 업로드 및 분석 요청
-router.post("/upload", upload.single("image"), async (req, res) => {
+router.post("/upload", authenticateAccessToken, upload.single("image"), async (req, res) => {
   let tempFilePath = null;
 
   try {
-    const { user_id, image_type, position } = req.body;
+    // body 의 user_id 는 무시한다(위조 방지). 인증 사용자만 신뢰한다.
+    const user_id = resolveAuthenticatedUserId(req);
+    const { image_type, position } = req.body;
 
     // 파일 확인
     if (!req.file) {
@@ -315,9 +323,9 @@ async function processBatchAIAnalysis(historyId, images) {
   }
 }
 // 사용자의 이미지 목록 조회
-router.get("/user/:userId", async (req, res) => {
+router.get("/user/:userId", selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
     const { status } = req.query; // 상태 필터 (optional)
 
     let query = `
@@ -363,9 +371,10 @@ router.get("/user/:userId", async (req, res) => {
 });
 
 // history_id별 분석 결과 조회 (3개 사진 세트)
-router.get("/history/:historyId/analysis", async (req, res) => {
+router.get("/history/:historyId/analysis", authenticateAccessToken, async (req, res) => {
   try {
     const { historyId } = req.params;
+    const authUserId = resolveAuthenticatedUserId(req);
 
     // 해당 history_id의 모든 이미지와 분석 결과 조회
     // image_analysis 는 image_id 로 dental_images 와 조인한다(테이블에 history_id/image_type 컬럼 없음).
@@ -390,7 +399,7 @@ router.get("/history/:historyId/analysis", async (req, res) => {
         ia.analyzed_at
        FROM dental_images di
        LEFT JOIN image_analysis ia ON ia.image_id = di.id
-       WHERE di.history_id = ?
+       WHERE di.history_id = ? AND di.user_id = ?
        ORDER BY 
          CASE di.position
            WHEN 'upper' THEN 1
@@ -398,7 +407,7 @@ router.get("/history/:historyId/analysis", async (req, res) => {
            WHEN 'front' THEN 3
            ELSE 4
          END`,
-      [historyId]
+      [historyId, authUserId]
     );
 
     if (results.length === 0) {
@@ -466,9 +475,9 @@ router.get("/history/:historyId/analysis", async (req, res) => {
 });
 
 // 사용자의 history_id 목록 조회
-router.get("/user/:userId/histories", async (req, res) => {
+router.get("/user/:userId/histories", selfUserOnly, async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = resolveAuthenticatedUserId(req);
 
     const [histories] = await pool.query(
       `SELECT DISTINCT 
@@ -811,14 +820,16 @@ router.post(
 );
 
 // 이미지 삭제
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", authenticateAccessToken, async (req, res) => {
   try {
     const { id } = req.params;
+    const authUserId = resolveAuthenticatedUserId(req);
 
-    // 이미지 정보 조회
+    // 이미지 정보 조회 — 반드시 소유자까지 함께 조건에 건다.
+    // 타인 이미지는 "찾을 수 없음"으로 응답해 존재 여부를 숨긴다.
     const [images] = await pool.query(
-      "SELECT cloudinary_id FROM dental_images WHERE id = ?",
-      [id]
+      "SELECT cloudinary_id FROM dental_images WHERE id = ? AND user_id = ?",
+      [id, authUserId]
     );
 
     if (images.length === 0) {
@@ -836,7 +847,10 @@ router.delete("/:id", async (req, res) => {
     }
 
     // DB에서 삭제 (CASCADE로 분석 결과도 함께 삭제됨)
-    await pool.query("DELETE FROM dental_images WHERE id = ?", [id]);
+    await pool.query("DELETE FROM dental_images WHERE id = ? AND user_id = ?", [
+      id,
+      authUserId,
+    ]);
 
     res.json({
       success: true,

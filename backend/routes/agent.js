@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const agentDemoAuth = require('../middleware/agentDemoAuth');
+const agentAuth = require('../middleware/agentAuth');
 const noStoreCache = require('../middleware/noStoreCache');
 const sessionController = require('../agent/controllers/sessionController');
 const messageController = require('../agent/controllers/messageController');
@@ -8,7 +8,8 @@ const dentalPassController = require('../agent/controllers/dentalPassController'
 const productRecommendationController = require('../agent/controllers/productRecommendationController');
 const shopifyCartController = require('../agent/controllers/shopifyCartController');
 
-router.use(agentDemoAuth);
+// JWT 우선, development 한정 demo-token fallback. req.authUser / req.agentUser 세팅.
+router.use(agentAuth);
 
 router.post('/sessions', sessionController.createSession);
 router.post('/sessions/:sessionId/messages', messageController.createMessage);
@@ -34,7 +35,7 @@ router.get('/health', (req, res) => {
     success: true,
     status: 'healthy',
     service: 'agent',
-    user_id: req.agentUser.id,
+    user_id: req.authUser.id,
     timestamp: new Date().toISOString(),
   });
 });

@@ -1,11 +1,27 @@
+# 로컬 개발용 MariaDB 컨테이너.
+#
+# 비밀값은 이 파일에 절대 적지 않는다. 값은 backend/.env 에서만 오며,
+# `${VAR:?...}` 형식이라 값이 없으면 컨테이너가 기동하지 않고 즉시 실패한다.
+# (fallback 실제값을 두면 그 값이 그대로 저장소에 커밋된다 — docs/SECURITY_ROTATION.md)
+#
+# 실행: backend/ 디렉터리에서 `docker compose up -d`
+#       (compose 가 같은 디렉터리의 .env 를 자동으로 읽는다)
 services:
   mariadb:
     image: mariadb:11.4
     container_name: bloomdent-mariadb
     restart: unless-stopped
     environment:
-      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-bloomdent123}
+      # [필수][비밀] 값이 없으면 기동 실패. 기본값을 넣지 말 것.
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 가 backend/.env 에 설정돼야 합니다}
+      # [선택] 비밀값이 아니므로 기본값 허용.
       MARIADB_DATABASE: ${DB_NAME:-bloomdent_db}
+      # 현재 backend/.env 의 DB_USER 는 root 이므로 전용 계정을 만들지 않는다.
+      # MariaDB 공식 이미지는 MARIADB_USER=root 를 거부하기 때문이다.
+      # 전용 계정으로 전환하려면 .env 의 DB_USER 를 root 가 아닌 값으로 바꾸고
+      # 아래 두 줄의 주석을 해제한다(비밀번호는 별도 변수로 분리하는 것을 권장).
+      # MARIADB_USER: ${DB_USER:?DB_USER 가 필요합니다}
+      # MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 가 필요합니다}
     ports:
       - "${DB_PORT:-3306}:3306"
     volumes:
