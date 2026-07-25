@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
-package-lock.json
+
+# package-lock.json 은 추적한다.
+# 이 저장소의 공식 패키지 매니저는 npm 이며(.github/workflows/*.yml, deploy.sh,
+# DEPLOYMENT.md 가 모두 npm 사용), lockfile 을 커밋해야 배포·CI 재현성이 확보된다.
+# yarn.lock 은 backend 에서 사용하지 않는다.
 
 # Environment variables
 .env
