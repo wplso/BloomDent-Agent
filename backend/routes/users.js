@@ -3,6 +3,12 @@ const router = express.Router();
 const bcrypt = require('bcrypt');
 const { pool } = require('../config/database');
 const { nameExpr, addressExpr } = require('../utils/dentist');
+const { signAccessToken, AuthError } = require('../auth/jwtService');
+const { authenticateAccessToken, requireSelfUser, resolveAuthenticatedUserId } = require('../middleware/coreAuth');
+
+// 본인 조회 전용 가드. path 의 :id 가 JWT 사용자와 다르면 404.
+// ⚠️ /register 와 /login 에는 절대 붙이지 않는다 — 토큰을 발급받는 경로다.
+const selfUserOnly = [authenticateAccessToken, requireSelfUser('id')];
 
 // dentists 테이블을 치과로 조인할 때 사용하는 계산 컬럼 (별칭 dc 기준)
 const DC_NAME = nameExpr('dc');
@@ -141,6 +147,10 @@ router.post('/register', async (req, res) => {
     // 설문 답변이 있으면 추후 설문 시스템과 연동 가능
     // (현재는 별도의 설문 시스템(/api/survey)을 통해 관리)
 
+    // access token 발급을 commit 앞에 둔다 — 토큰 발급에 실패하면 사용자 생성
+    // 자체를 rollback 해서 "성공 응답인데 토큰이 없는" 상태를 만들지 않는다.
+    const accessToken = signAccessToken(userId);
+
     await connection.commit();
 
     // 생성된 사용자 정보 조회 (비밀번호 제외)
@@ -153,14 +163,28 @@ router.post('/register', async (req, res) => {
       success: true,
       message: '회원가입이 완료되었습니다.',
       data: {
-        user: newUsers[0]
+        user: newUsers[0],
+        access_token: accessToken.token,
+        token_type: accessToken.tokenType,
+        expires_in: accessToken.expiresIn
       }
     });
 
   } catch (error) {
     await connection.rollback();
+
+    // 인증 설정 오류는 원문/Secret 을 노출하지 않고 정규화된 code 로만 응답한다.
+    if (error instanceof AuthError) {
+      console.error('회원가입 access token 발급 실패:', error.code);
+      return res.status(500).json({
+        success: false,
+        error_code: error.code,
+        message: '로그인 토큰을 발급하지 못했습니다.'
+      });
+    }
+
     console.error('회원가입 오류:', error);
-    
+
     // MySQL 에러 코드 처리
     if (error.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({
@@ -220,15 +244,30 @@ router.post('/login', async (req, res) => {
     // 비밀번호 제외하고 응답
     const { password: _, ...userWithoutPassword } = user;
 
+    // 토큰 발급에 실패하면 성공 응답을 보내지 않는다(부분 성공 금지).
+    const accessToken = signAccessToken(user.id);
+
     res.json({
       success: true,
       message: '로그인 성공',
       data: {
-        user: userWithoutPassword
+        user: userWithoutPassword,
+        access_token: accessToken.token,
+        token_type: accessToken.tokenType,
+        expires_in: accessToken.expiresIn
       }
     });
 
   } catch (error) {
+    if (error instanceof AuthError) {
+      console.error('로그인 access token 발급 실패:', error.code);
+      return res.status(500).json({
+        success: false,
+        error_code: error.code,
+        message: '로그인 토큰을 발급하지 못했습니다.'
+      });
+    }
+
     console.error('로그인 오류:', error);
     res.status(500).json({
       success: false,
@@ -238,10 +277,11 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// 사용자 정보 조회 (ID로)
-router.get('/:id', async (req, res) => {
+// 사용자 정보 조회 (본인만)
+// path 의 :id 는 인증 사용자와 같아야 하며, 다르면 404 로 존재 여부를 숨긴다.
+router.get('/:id', selfUserOnly, async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = resolveAuthenticatedUserId(req);
 
     const [users] = await pool.query(
       'SELECT id, username, name, phone, email, created_at FROM users WHERE id = ?',
@@ -270,10 +310,10 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// 사용자의 예약 목록 조회
-router.get('/:id/appointments', async (req, res) => {
+// 사용자의 예약 목록 조회 (본인만)
+router.get('/:id/appointments', selfUserOnly, async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = resolveAuthenticatedUserId(req);
     const { status } = req.query; // 상태 필터 (optional)
 
     let query = `

@@ -2,6 +2,13 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../config/database');
+const { authenticateAccessToken, requireSelfUser, resolveAuthenticatedUserId } = require('../middleware/coreAuth');
+
+// 설문 상세는 전부 사용자 소유 의료 데이터다. session_id 만으로 조회하던 기존
+// 경로는 다른 사용자의 세션 ID 를 알면 열람이 가능했으므로(IDOR), JWT 인증을
+// 요구하고 SQL WHERE 에도 user_id 를 반드시 함께 건다.
+// 타인 세션은 403 이 아니라 404 로 응답해 존재 여부를 숨긴다.
+const selfUserOnly = [authenticateAccessToken, requireSelfUser('userId')];
 
 /**
  * 1. 사용자별 설문 이력 목록 조회
@@ -10,8 +17,8 @@ const { pool } = require('../config/database');
  *    - score_history 테이블에서 user_id 기준으로 정렬
  *    - 프론트에서는 created_at(YYYY-MM-DD), total_score 로 카드 리스트 구성
  */
-router.get('/history/:userId', async (req, res) => {
-  const { userId } = req.params;
+router.get('/history/:userId', selfUserOnly, async (req, res) => {
+  const userId = resolveAuthenticatedUserId(req);
 
   if (!userId) {
     return res.status(400).json({
@@ -67,8 +74,9 @@ router.get('/history/:userId', async (req, res) => {
  *    - user_survey_responses + survey_questions + survey_question_options 조인해서
  *      질문 / 선택지 / 점수 / 카테고리 리스트 반환
  */
-router.get('/session/:sessionId', async (req, res) => {
+router.get('/session/:sessionId', authenticateAccessToken, async (req, res) => {
   const { sessionId } = req.params;
+  const authUserId = resolveAuthenticatedUserId(req);
 
   if (!sessionId) {
     return res.status(400).json({
@@ -98,11 +106,11 @@ router.get('/session/:sessionId', async (req, res) => {
         calculation_details,
         created_at
       FROM score_history
-      WHERE survey_session_id = ?
+      WHERE survey_session_id = ? AND user_id = ?
       ORDER BY created_at DESC
       LIMIT 1
       `,
-      [sessionId]
+      [sessionId, authUserId]
     );
 
     if (summaryRows.length === 0) {
@@ -132,10 +140,10 @@ router.get('/session/:sessionId', async (req, res) => {
       JOIN survey_question_options sqo
         ON usr.question_number = sqo.question_number
        AND usr.option_number   = sqo.option_number
-      WHERE usr.survey_session_id = ?
+      WHERE usr.survey_session_id = ? AND usr.user_id = ?
       ORDER BY usr.question_number ASC, usr.option_number ASC
       `,
-      [sessionId]
+      [sessionId, authUserId]
     );
 
     connection.release();
@@ -159,8 +167,9 @@ router.get('/session/:sessionId', async (req, res) => {
 });
 
 // GET /api/survey-detail/detail/:surveySessionId
-router.get('/detail/:surveySessionId', async (req, res) => {
+router.get('/detail/:surveySessionId', authenticateAccessToken, async (req, res) => {
   const { surveySessionId } = req.params;
+  const authUserId = resolveAuthenticatedUserId(req);
 
   try {
     const [rows] = await pool.query(
@@ -175,9 +184,9 @@ router.get('/detail/:surveySessionId', async (req, res) => {
         created_at,
         updated_at
       FROM detail_survey
-      WHERE survey_session_id = ?
+      WHERE survey_session_id = ? AND user_id = ?
       `,
-      [surveySessionId]
+      [surveySessionId, authUserId]
     );
 
     if (rows.length === 0) {

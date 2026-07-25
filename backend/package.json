@@ -24,6 +24,9 @@
     "test:migration-scratch-db-guard": "node database/verify-migration-scratch-db.test.js",
     "test:survey-seed": "node database/run-seed.test.js",
     "test:agent-auth": "node middleware/agentDemoAuth.test.js",
+    "test:jwt-service": "node auth/jwtService.test.js",
+    "test:agent-auth-jwt": "node middleware/agentAuth.test.js",
+    "test:auth-flow": "node auth/authFlow.test.js",
     "test:json-parse-error": "node middleware/jsonParseErrorHandler.test.js",
     "test:no-store-cache": "node middleware/noStoreCache.test.js",
     "test:agent-sessions": "node agent/services/contextSnapshotService.test.js",
@@ -46,7 +49,8 @@
     "test:shopify-safe-error": "node agent/shared/shopifySafeErrorDetails.test.js",
     "test:shopify-adapter": "node agent/adapters/shopifyStorefrontAdapter.test.js",
     "test:shopify-cart-service": "node agent/services/shopifyCartService.test.js",
-    "test:shopify-cart-controller": "node agent/controllers/shopifyCartController.test.js"
+    "test:shopify-cart-controller": "node agent/controllers/shopifyCartController.test.js",
+    "test:core-auth": "node middleware/coreAuth.test.js"
   },
   "keywords": [
     "express",
@@ -64,6 +68,7 @@
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
     "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.3",
     "morgan": "^1.10.0",
     "multer": "^2.0.2",
     "mysql2": "^3.6.5",
