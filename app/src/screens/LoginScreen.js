@@ -9,8 +9,6 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
 import { login } from '../services/authService';
 
 const LoginScreen = ({ onLogin, onNavigateToSignUp }) => {
@@ -28,23 +26,25 @@ const LoginScreen = ({ onLogin, onNavigateToSignUp }) => {
   try {
     const response = await login(username.trim(), password);
 
-    console.log('✅ login response:', response);
+    // 응답 전체(access_token 포함)를 로그로 남기지 않는다.
+    console.log('✅ login result:', response?.success === true ? 'success' : 'failed');
 
     if (response?.success) {
-      // 백엔드 응답 구조: { success, data: { user, ... } } 라고 가정
+      // 백엔드 응답 구조: { success, data: { user, access_token, ... } }
       const user = response.data?.user;
 
       if (!user) {
         throw new Error("로그인 응답에 user 정보가 없습니다.");
       }
 
-      // ✅ 1) user_id를 AsyncStorage에 저장
-      await AsyncStorage.setItem('user_id', String(user.id));
-
-      // ✅ 2) 기존 콜백도 그대로 호출
+      // access_token 과 user_id 저장은 authService.login() 안에서 원자적으로
+      // 끝난다. 여기까지 왔다면 둘 다 저장이 완료된 상태다.
       if (onLogin) {
         onLogin(user);
       }
+    } else if (response) {
+      // 토큰 저장 실패 등으로 화면 전환 없이 실패를 알리는 경로.
+      throw new Error(response.message || '로그인에 실패했습니다.');
     }
   } catch (error) {
     console.log('❌ login error:', error);

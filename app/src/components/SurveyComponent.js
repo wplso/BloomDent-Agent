@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
+import { getCoreAccessToken } from '../services/authToken';
 
 /**
  * props
@@ -179,11 +180,22 @@ export default function SurveyComponent({
       })),
     };
 
-    console.log('POST /submit payload:', payload);
+    // payload 전체를 로그하지 않는다(설문 응답은 의료 데이터에 준한다).
+    console.log('POST /submit: 문항', payload.answers.length, '건 제출');
+
+    // POST /survey/submit 은 JWT 인증이 필요하다. 서버는 body 의 user_id 를
+    // 무시하고 토큰의 사용자만 신뢰한다(호환을 위해 필드는 계속 전송).
+    const accessToken = await getCoreAccessToken();
+    if (!accessToken) {
+      throw new Error('로그인이 필요합니다. 다시 로그인해 주세요.');
+    }
 
     const res = await fetch(`${SURVEY_API_BASE}/submit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify(payload),
     });
 

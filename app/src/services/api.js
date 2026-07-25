@@ -1,23 +1,64 @@
 import Config from 'react-native-config';
+import { getCoreAccessToken, handleExpiredSession } from './authToken';
 
 // API 기본 설정
 const API_BASE_URL = Config.API_BASE_URL;
 
+// 인증이 필요 없는(공개) endpoint. 여기 매칭되면 토큰이 없어도 요청을 보낸다.
+// 서버의 공개 라우트 목록과 일치해야 한다(docs/AUTHENTICATION.md 분류표 참고).
+const PUBLIC_ENDPOINT_PATTERNS = [
+  /^\/users\/login\b/,
+  /^\/users\/register\b/,
+  /^\/users\/check-username\b/,
+  /^\/clinics\b/,
+  /^\/appointments\/surveys\/questions\b/,
+  /^\/survey\/start\b/,
+  /^\/survey\/questions\//,
+  /^\/scores\/leaderboard\b/,
+  /^\/scores\/categories\b/,
+  /^\/ai\/today-tip\b/,
+  /^\/ai\/test\b/,
+  /^\/hello\b/,
+  /^\/health\b/,
+];
+
+export function isPublicEndpoint(endpoint) {
+  const path = String(endpoint || '').split('?')[0];
+  return PUBLIC_ENDPOINT_PATTERNS.some((re) => re.test(path));
+}
+
+/**
+ * Authorization 헤더를 한 곳에서만 만든다.
+ * 토큰 출처는 services/authToken.js 하나뿐이라 Core/Agent 가 같은 토큰을 쓴다.
+ * 값은 헤더에만 넣고 로그로 출력하지 않는다.
+ */
+async function buildAuthHeaders(endpoint) {
+  const token = await getCoreAccessToken();
+  if (token) {
+    return { Authorization: `Bearer ${token}` };
+  }
+  if (isPublicEndpoint(endpoint)) {
+    return {};
+  }
+  // 보호된 endpoint 인데 토큰이 없다 — 네트워크 요청을 보내지 않고 차단한다.
+  throw {
+    status: 401,
+    error_code: 'AUTH_TOKEN_MISSING',
+    message: '로그인이 필요합니다. 다시 로그인해 주세요.',
+    data: null,
+  };
+}
+
 // 공통 fetch 함수
 export const apiRequest = async (endpoint, options = {}) => {
   const url = `${API_BASE_URL}${endpoint}`;
-  
+
   const defaultHeaders = {
     'Content-Type': 'application/json',
     // ngrok 무료 플랜 브라우저 경고 페이지 우회 (직접 IP 접속 시엔 무시됨)
     'ngrok-skip-browser-warning': 'true',
+    ...(await buildAuthHeaders(endpoint)),
   };
-
-  // 토큰이 있으면 헤더에 추가 (나중에 JWT 토큰 사용 시)
-  const token = await import('../utils/storage').then(m => m.getToken());
-  if (token) {
-    defaultHeaders.Authorization = `Bearer ${token}`;
-  }
 
   const config = {
     ...options,
@@ -32,8 +73,14 @@ export const apiRequest = async (endpoint, options = {}) => {
     const data = await response.json();
 
     if (!response.ok) {
+      // 401 계열은 세션 만료로 보고 로컬 토큰을 정리한다(값은 로그하지 않는다).
+      // 화면 이동은 호출한 화면이 error_code 를 보고 결정한다.
+      if (response.status === 401) {
+        await handleExpiredSession();
+      }
       throw {
         status: response.status,
+        error_code: data.error_code,
         message: data.message || '요청 처리 중 오류가 발생했습니다.',
         data: data,
       };
@@ -94,13 +141,9 @@ export const uploadFormData = async (endpoint, formData, options = {}) => {
   const maxRetries = options.maxRetries || 2; // 최대 2회 재시도
   const retryDelay = options.retryDelay || 1000; // 재시도 간격 1초
   
-  const defaultHeaders = {};
-  
-  // 토큰이 있으면 헤더에 추가
-  const token = await import('../utils/storage').then(m => m.getToken());
-  if (token) {
-    defaultHeaders.Authorization = `Bearer ${token}`;
-  }
+  // Authorization 은 apiRequest 와 완전히 동일한 창구를 쓴다(토큰 출처 단일화).
+  // 보호된 endpoint 인데 토큰이 없으면 여기서 throw 되어 업로드 자체가 시작되지 않는다.
+  const defaultHeaders = { ...(await buildAuthHeaders(endpoint)) };
 
   const makeRequest = async (attempt = 0) => {
     // AbortController로 타임아웃 구현

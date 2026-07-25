@@ -24,7 +24,13 @@ import TermsOfServiceScreen from './screens/TermsOfServiceScreen';
 import PrivacyPolicyScreen from './screens/PrivacyPolicyScreen';
 import ProductRecommendationScreen from './screens/care/ProductRecommendationScreen';
 import CartReviewScreen from './screens/care/CartReviewScreen';
+import DentalPassScreen from './screens/care/DentalPassScreen';
 import { getCurrentUser } from './services/authService';
+import {
+  purgeLegacyAuthToken,
+  getCoreAccessToken,
+  handleExpiredSession,
+} from './services/authToken';
 import { getSurveyCompleted } from './utils/storage';
 
 const Tab = createBottomTabNavigator();
@@ -39,6 +45,7 @@ export function CareStack() {
       <Stack.Screen name="CareMain" component={CareScreen} />
       <Stack.Screen name="ProductRecommendation" component={ProductRecommendationScreen} />
       <Stack.Screen name="CartReview" component={CartReviewScreen} />
+      <Stack.Screen name="DentalPass" component={DentalPassScreen} />
     </Stack.Navigator>
   );
 }
@@ -132,12 +139,23 @@ function App() {
 
   const checkAuthStatus = async () => {
     try {
+      // 레거시 토큰 키(@auth_token)를 1회 정리한다. 값은 옮기지 않고 폐기한다
+      // (services/authToken.js 의 purgeLegacyAuthToken 주석 참고).
+      await purgeLegacyAuthToken();
+
       const user = await getCurrentUser();
-      if (user) {
+      const accessToken = await getCoreAccessToken();
+
+      // 사용자 정보와 access token 이 둘 다 있어야 로그인 상태로 본다.
+      // 한쪽만 남은 단말(구버전에서 올라온 경우 등)은 세션을 정리하고
+      // 로그인 화면으로 보낸다 — 반쪽 상태로 API 를 호출하면 전부 401 이 된다.
+      if (user && accessToken) {
         setIsLoggedIn(true);
         // 설문 완료 여부 확인
         const completed = await getSurveyCompleted();
         setSurveyCompleted(completed);
+      } else if (user || accessToken) {
+        await handleExpiredSession();
       }
     } catch (error) {
       console.error('인증 상태 확인 오류:', error);
