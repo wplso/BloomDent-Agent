@@ -40,7 +40,9 @@ BloomDent-Agent 저장소의 환경변수 정본 문서다.
 | Cloudinary | `CLOUDINARY_API_SECRET` | 이미지 기능 필수 | ✅ | |
 | AI 서버 | `AI_SERVER_URL` | 선택 | | `http://localhost:5000` |
 | JWT | `JWT_SECRET` | 필수 | ✅ | 최소 32자. production 누락 시 기동 실패 |
-| JWT | `JWT_ACCESS_TOKEN_TTL` | 선택 | | `1h` (`3600`/`60s`/`30m`/`1h`/`7d`) |
+| JWT | `JWT_ACCESS_TOKEN_TTL` | 선택 | | `30m` (`3600`/`60s`/`30m`/`1h`/`7d`) |
+| JWT | `REFRESH_TOKEN_TTL_DAYS` | 선택 | | `30` (1~365). Refresh Token 수명 |
+| 공개 페이지 | `PUBLIC_APP_BASE_URL` | **production 필수** | | Dental Pass 공개 링크 origin. HTTPS 공인 호스트만 |
 | JWT | `JWT_ISSUER` | 선택 | | `bloomdent-agent` |
 | JWT | `JWT_AUDIENCE` | 선택 | | `bloomdent-app` |
 | Agent 인증 | `AGENT_AUTH_MODE` | 선택 | | `jwt` (개발 한정 `demo-token`) |
@@ -89,7 +91,7 @@ ALLOW_EXTERNAL_FIXTURE_DELETE=false
 | `LIP_DETECTION_API_URL` | 필수 | |
 | `AGENT_DEMO_TOKEN_FALLBACK_ENABLED` | 개발 전용 | 기본 `false`. `"true"` + `__DEV__` 일 때만 동작 |
 | `AGENT_DEMO_TOKEN` | 개발 전용 | 위 스위치가 켜졌을 때만 사용. 기본은 비움 |
-| `DENTAL_PASS_PUBLIC_BASE_URL` | 선택 | Dental Pass 공개 링크 origin. 공인 HTTPS 여야 앱이 공유를 허용한다. 비우면 `API_BASE_URL` 에서 유도하며 개발 로컬 주소는 공유가 차단된다 (docs/DENTAL_PASS.md) |
+| `DENTAL_PASS_PUBLIC_BASE_URL` | 선택 | 백엔드가 `share_url` 을 내려주면 그 값이 우선한다. 하위 호환용 fallback. Dental Pass 공개 링크 origin. 공인 HTTPS 여야 앱이 공유를 허용한다. 비우면 `API_BASE_URL` 에서 유도하며 개발 로컬 주소는 공유가 차단된다 (docs/DENTAL_PASS.md) |
 
 JWT access token 은 환경변수가 아니라 **로그인/회원가입 시점에 런타임으로 발급**되어
 AsyncStorage 에 저장된다. 따라서 앱 `.env` 에 access token 을 넣는 변수는 없다.
@@ -101,6 +103,8 @@ AsyncStorage 에 저장된다. 따라서 앱 `.env` 에 access token 을 넣는 
 | --- | --- | --- |
 | `JWT_SECRET` 누락 | 경고 후 기동, 인증 요청은 500 | **기동 실패** |
 | `JWT_SECRET` 32자 미만 | 경고 후 기동, 인증 요청은 500 | **기동 실패** |
+| `PUBLIC_APP_BASE_URL` 누락 | 앱이 공유를 차단하고 안내만 | **기동 실패** |
+| `PUBLIC_APP_BASE_URL` 이 HTTP/로컬 | 허용(개발용) | **기동 실패** |
 | `AGENT_AUTH_MODE=demo-token` | 허용(fallback 동작) | **기동 실패** |
 | demo-token 으로 Agent API 호출 | 조건부 허용 | 항상 401 |
 | fixture reset 도구 | 허용 | 실행 거부 |
