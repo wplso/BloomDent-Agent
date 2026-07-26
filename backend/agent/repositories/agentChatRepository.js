@@ -40,6 +40,37 @@ async function findRecentMessages(sessionId, limit) {
 }
 
 /**
+ * 채팅 기록 페이지 조회. seq_no 오름차순으로 반환한다.
+ *
+ * before_seq 가 주어지면 그보다 "이전" 메시지를 최신 쪽부터 limit 개 읽어
+ * 오름차순으로 뒤집어 돌려준다(위로 스크롤하며 과거를 더 불러오는 형태).
+ * before_seq 가 없으면 가장 최근 limit 개를 같은 방식으로 반환한다.
+ *
+ * @param {string} sessionId
+ * @param {{ beforeSeq?: number|null, limit: number }} options
+ * @returns {Promise<object[]>} seq_no 오름차순 행 목록
+ */
+async function findMessagePage(sessionId, { beforeSeq = null, limit }) {
+  const params = [sessionId];
+  let where = 'session_id = ?';
+  if (beforeSeq !== null && beforeSeq !== undefined) {
+    where += ' AND seq_no < ?';
+    params.push(beforeSeq);
+  }
+  params.push(limit);
+
+  const [rows] = await pool.query(
+    `SELECT id, seq_no, role, message_type, content_json, created_at
+     FROM agent_chat_history
+     WHERE ${where}
+     ORDER BY seq_no DESC
+     LIMIT ?`,
+    params
+  );
+  return rows.reverse();
+}
+
+/**
  * client_message_id 사전 조회(트랜잭션 밖, Gemini 호출 전 최적화용).
  * 실제 race 안전성은 saveTurn 내부의 잠금 후 재조회가 담당한다.
  */
@@ -253,6 +284,7 @@ async function saveTurn({
 
 module.exports = {
   findRecentMessages,
+  findMessagePage,
   findByClientMessageId,
   findMessageBySeqNo,
   saveTurn,

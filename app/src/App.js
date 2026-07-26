@@ -25,9 +25,11 @@ import PrivacyPolicyScreen from './screens/PrivacyPolicyScreen';
 import ProductRecommendationScreen from './screens/care/ProductRecommendationScreen';
 import CartReviewScreen from './screens/care/CartReviewScreen';
 import DentalPassScreen from './screens/care/DentalPassScreen';
+import AgentChatScreen from './screens/care/AgentChatScreen';
 import { getCurrentUser } from './services/authService';
 import {
   purgeLegacyAuthToken,
+  migrateLegacyTokens,
   getCoreAccessToken,
   handleExpiredSession,
 } from './services/authToken';
@@ -46,6 +48,7 @@ export function CareStack() {
       <Stack.Screen name="ProductRecommendation" component={ProductRecommendationScreen} />
       <Stack.Screen name="CartReview" component={CartReviewScreen} />
       <Stack.Screen name="DentalPass" component={DentalPassScreen} />
+      <Stack.Screen name="AgentChat" component={AgentChatScreen} />
     </Stack.Navigator>
   );
 }
@@ -142,6 +145,10 @@ function App() {
       // 레거시 토큰 키(@auth_token)를 1회 정리한다. 값은 옮기지 않고 폐기한다
       // (services/authToken.js 의 purgeLegacyAuthToken 주석 참고).
       await purgeLegacyAuthToken();
+
+      // AsyncStorage 에 남아 있던 access_token 을 보안 저장소로 1회 이전한다.
+      // 이전에 성공한 뒤에만 원본을 지우므로 중간에 실패해도 토큰이 사라지지 않는다.
+      await migrateLegacyTokens();
 
       const user = await getCurrentUser();
       const accessToken = await getCoreAccessToken();

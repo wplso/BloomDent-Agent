@@ -9,6 +9,8 @@ import {
   setSurveyCompleted,
   removeTempSignUpData,
 } from '../utils/storage';
+import { persistTokens, handleExpiredSession } from './authToken';
+import { clearChatSession } from '../utils/chatSession';
 
 /**
  * 로그인/회원가입 성공 응답에서 access token 과 사용자 ID 를 꺼내 저장한다.
@@ -36,7 +38,20 @@ const persistAuthSession = async (data) => {
   }
 
   try {
-    await setAuthSession({ accessToken, userId });
+    // access/refresh 토큰은 OS 보안 저장소에, user_id 는 AsyncStorage 에 저장한다.
+    const secured = await persistTokens({
+      accessToken,
+      refreshToken: data?.refresh_token,
+    });
+    if (!secured) {
+      await clearAuthSession();
+      return {
+        ok: false,
+        error_code: 'AUTH_SESSION_SAVE_FAILED',
+        message: '로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
+      };
+    }
+    await setAuthSession({ userId });
     return { ok: true };
   } catch (error) {
     await clearAuthSession();
@@ -112,6 +127,9 @@ export const login = async (username, password) => {
  */
 export const logout = async () => {
   try {
+    // 보안 저장소의 토큰, AsyncStorage 인증 데이터, 채팅 Session 식별자를 모두 정리한다.
+    await handleExpiredSession();
+    await clearChatSession();
     await clearAuthData();
     return { success: true, message: '로그아웃되었습니다.' };
   } catch (error) {

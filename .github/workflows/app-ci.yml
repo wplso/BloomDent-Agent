@@ -1,0 +1,47 @@
+name: App CI
+
+# Secret 없이 실행 가능하다. 실제 네트워크 호출을 하는 테스트는 없다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  test:
+    name: Jest / Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      # 공식 패키지 매니저는 npm 이다(docs/PACKAGE_MANAGER_DECISION.md).
+      # yarn.lock 이 함께 추적 중이지만 stale 하므로 CI 는 npm ci 만 쓴다.
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: Jest
+        run: npx jest --ci
+
+      # 저장소에는 이전부터 존재하던 lint 경고가 있다(baseline).
+      # 이번 변경으로 error 가 늘지 않았는지만 판정하고, baseline 은 참고로 출력한다.
+      - name: Lint (전체 baseline)
+        continue-on-error: true
+        run: npx eslint . --format stylish
+
+      - name: Lint (신규 error 0건 확인)
+        run: npx eslint . --max-warnings=9999

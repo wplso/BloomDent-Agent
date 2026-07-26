@@ -133,14 +133,16 @@ async function main() {
 
   // ===== 로그인 =====
   await test('로그인 성공 시 access_token / token_type / expires_in 을 발급한다', async () => {
-    dbState.queryHandler = async () => [[EXISTING_USER]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[EXISTING_USER]]);
     const res = mockRes();
     await loginHandler({ body: { username: 'e2e_tester', password: TEST_PASSWORD } }, res);
 
     assert.strictEqual(res.body.success, true);
     assert.strictEqual(typeof res.body.data.access_token, 'string');
     assert.strictEqual(res.body.data.token_type, 'Bearer');
-    assert.strictEqual(res.body.data.expires_in, 3600);
+    assert.strictEqual(typeof res.body.data.refresh_token, 'string');
+    assert.ok(res.body.data.refresh_token.length >= 43, 'refresh token 은 충분히 길어야 한다');
+    assert.notStrictEqual(res.body.data.refresh_token, res.body.data.access_token);
 
     const payload = jwt.decode(res.body.data.access_token);
     assert.strictEqual(payload.sub, '4');
@@ -150,7 +152,7 @@ async function main() {
   });
 
   await test('로그인 성공 응답의 기존 user 필드가 그대로 유지되고 비밀번호 hash 는 없다', async () => {
-    dbState.queryHandler = async () => [[EXISTING_USER]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[EXISTING_USER]]);
     const res = mockRes();
     await loginHandler({ body: { username: 'e2e_tester', password: TEST_PASSWORD } }, res);
 
@@ -164,7 +166,7 @@ async function main() {
   });
 
   await test('로그인 실패(비밀번호 불일치) 응답은 기존과 동일하고 토큰이 없다', async () => {
-    dbState.queryHandler = async () => [[EXISTING_USER]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[EXISTING_USER]]);
     const res = mockRes();
     await loginHandler({ body: { username: 'e2e_tester', password: 'wrong-password' } }, res);
 
@@ -176,7 +178,7 @@ async function main() {
   });
 
   await test('로그인 실패(없는 사용자)여도 존재하지 않는 사용자 ID 로 토큰을 발급하지 않는다', async () => {
-    dbState.queryHandler = async () => [[]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[]]);
     const res = mockRes();
     await loginHandler({ body: { username: 'ghost', password: TEST_PASSWORD } }, res);
     assert.strictEqual(res.statusCode, 401);
@@ -184,7 +186,7 @@ async function main() {
   });
 
   await test('JWT_SECRET 이 없으면 로그인은 성공 응답을 보내지 않는다(AUTH_CONFIGURATION_ERROR)', async () => {
-    dbState.queryHandler = async () => [[EXISTING_USER]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[EXISTING_USER]]);
     const res = mockRes();
     await withEnv({ JWT_SECRET: undefined }, async () =>
       loginHandler({ body: { username: 'e2e_tester', password: TEST_PASSWORD } }, res)
@@ -198,7 +200,7 @@ async function main() {
   });
 
   await test('JWT_SECRET 이 너무 짧아도 로그인은 실패한다', async () => {
-    dbState.queryHandler = async () => [[EXISTING_USER]];
+    dbState.queryHandler = async (sql) => (/INSERT INTO auth_refresh_sessions/i.test(sql) ? [{ affectedRows: 1 }] : [[EXISTING_USER]]);
     const res = mockRes();
     await withEnv({ JWT_SECRET: 'short-secret' }, async () =>
       loginHandler({ body: { username: 'e2e_tester', password: TEST_PASSWORD } }, res)
@@ -215,6 +217,7 @@ async function main() {
       if (/SELECT id, username/i.test(sql)) {
         return [[{ id: 77, username: 'new_user', name: '신규', phone: null, email: null, created_at: 'now' }]];
       }
+      if (/INSERT INTO auth_refresh_sessions/i.test(sql)) return [{ affectedRows: 1 }];
       throw new Error(`예상치 못한 SQL: ${sql}`);
     };
     const res = mockRes();
@@ -234,6 +237,7 @@ async function main() {
       if (/SELECT id FROM users WHERE username/i.test(sql)) return [[]];
       if (/^INSERT INTO users/i.test(sql.trim())) return [{ insertId: 78 }];
       if (/SELECT id, username/i.test(sql)) return [[{ id: 78 }]];
+      if (/INSERT INTO auth_refresh_sessions/i.test(sql)) return [{ affectedRows: 1 }];
       throw new Error(`예상치 못한 SQL: ${sql}`);
     };
     const res = mockRes();

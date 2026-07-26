@@ -102,13 +102,14 @@ test('loadMigrationFiles 는 001 파일을 포함한다', () => {
 });
 
 // 9) 기대 Agent 테이블 목록이 4개인지 확인.
-test('EXPECTED_AGENT_TABLES 는 5개의 Agent 테이블(004 shopify_cart_requests 포함)', () => {
+test('EXPECTED_AGENT_TABLES 는 6개(004 shopify_cart_requests, 005 auth_refresh_sessions 포함)', () => {
   assert.deepStrictEqual(EXPECTED_AGENT_TABLES, [
     'agent_sessions',
     'agent_chat_history',
     'agent_tool_runs',
     'dental_passes',
     'shopify_cart_requests',
+    'auth_refresh_sessions',
   ]);
 });
 

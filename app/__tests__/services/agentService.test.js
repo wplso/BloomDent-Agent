@@ -14,23 +14,8 @@ jest.mock('react-native-config', () => ({
   },
 }));
 
-jest.mock('@react-native-async-storage/async-storage', () => {
-  const store = new Map();
-  return {
-    __esModule: true,
-    default: {
-      __store: store,
-      getItem: jest.fn(async (key) => (store.has(key) ? store.get(key) : null)),
-      setItem: jest.fn(async (key, value) => { store.set(key, value); }),
-      removeItem: jest.fn(async (key) => { store.delete(key); }),
-      multiSet: jest.fn(async (pairs) => { pairs.forEach(([k, v]) => store.set(k, v)); }),
-      multiRemove: jest.fn(async (keys) => { keys.forEach((k) => store.delete(k)); }),
-    },
-  };
-});
-
 import Config from 'react-native-config';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { saveAuthTokens, clearSecureTokens } from '../../src/services/secureTokenStore';
 import {
   createSession,
   getProductRecommendations,
@@ -50,8 +35,8 @@ function mockFetchOnce({ ok = true, status = 200, json }) {
 }
 
 beforeEach(async () => {
-  AsyncStorage.__store.clear();
-  await AsyncStorage.setItem('access_token', FAKE_JWT);
+  await clearSecureTokens();
+  await saveAuthTokens({ accessToken: FAKE_JWT, refreshToken: 'fake-refresh-invalid' });
   Config.AGENT_DEMO_TOKEN = FAKE_DEMO_TOKEN;
   Config.AGENT_DEMO_TOKEN_FALLBACK_ENABLED = 'false';
 });
@@ -169,7 +154,7 @@ describe('agentService', () => {
   });
 
   test('JWT 가 없고 개발 fallback 이 켜져 있으면 데모 토큰을 쓴다', async () => {
-    await AsyncStorage.removeItem('access_token');
+    await clearSecureTokens();
     Config.AGENT_DEMO_TOKEN_FALLBACK_ENABLED = 'true';
     global.__DEV__ = true;
     mockFetchOnce({ json: { success: true, data: {} } });
@@ -180,7 +165,7 @@ describe('agentService', () => {
   });
 
   test('개발 fallback 스위치가 꺼져 있으면 데모 토큰을 쓰지 않고 요청 자체를 막는다', async () => {
-    await AsyncStorage.removeItem('access_token');
+    await clearSecureTokens();
     Config.AGENT_DEMO_TOKEN_FALLBACK_ENABLED = 'false';
     global.__DEV__ = true;
     const fetchSpy = (global.fetch = jest.fn());
@@ -192,7 +177,7 @@ describe('agentService', () => {
   });
 
   test('release 빌드(__DEV__=false)에서는 데모 토큰 fallback 이 동작하지 않는다', async () => {
-    await AsyncStorage.removeItem('access_token');
+    await clearSecureTokens();
     Config.AGENT_DEMO_TOKEN_FALLBACK_ENABLED = 'true';
     global.__DEV__ = false;
     const fetchSpy = (global.fetch = jest.fn());
@@ -206,7 +191,7 @@ describe('agentService', () => {
   });
 
   test('토큰이 전혀 없으면 네트워크 요청 0회 + AUTH_TOKEN_MISSING + 값 로그 0회', async () => {
-    await AsyncStorage.removeItem('access_token');
+    await clearSecureTokens();
     delete Config.AGENT_DEMO_TOKEN;
     const fetchSpy = (global.fetch = jest.fn());
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});

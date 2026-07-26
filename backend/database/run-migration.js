@@ -38,6 +38,7 @@ const EXPECTED_AGENT_TABLES = [
   'agent_tool_runs',
   'dental_passes',
   'shopify_cart_requests',
+  'auth_refresh_sessions',
 ];
 
 // 절대 허용하지 않는 파괴적 구문 패턴 (대소문자 무시, 주석 제거 후 검사)

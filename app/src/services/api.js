@@ -1,5 +1,10 @@
 import Config from 'react-native-config';
-import { getCoreAccessToken, handleExpiredSession } from './authToken';
+import {
+  getCoreAccessToken,
+  handleExpiredSession,
+  refreshAccessToken,
+  setRefreshExecutor,
+} from './authToken';
 
 // API 기본 설정
 const API_BASE_URL = Config.API_BASE_URL;
@@ -27,6 +32,36 @@ export function isPublicEndpoint(endpoint) {
   return PUBLIC_ENDPOINT_PATTERNS.some((re) => re.test(path));
 }
 
+// refresh 흐름에서 제외해야 하는 경로.
+// /refresh 자체가 401 을 받으면 다시 refresh 를 시도해선 안 된다(무한 루프 방지).
+const NO_AUTO_REFRESH_PATTERNS = [/^\/users\/refresh\b/, /^\/users\/logout\b/];
+
+export function isAutoRefreshExcluded(endpoint) {
+  const path = String(endpoint || '').split('?')[0];
+  return NO_AUTO_REFRESH_PATTERNS.some((re) => re.test(path));
+}
+
+/**
+ * authToken 모듈에 refresh 실행기를 주입한다.
+ * 여기서 등록해야 authToken 이 api 를 import 하지 않아도 되어 순환 참조가 없다.
+ * refresh 경로 자체는 토큰을 붙이지 않고(rawFetchJson) 호출한다.
+ */
+setRefreshExecutor(async (refreshToken) => {
+  const response = await fetch(`${API_BASE_URL}/users/refresh`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'ngrok-skip-browser-warning': 'true',
+    },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const data = await response.json();
+  if (!response.ok || data?.success !== true) {
+    throw new Error('REFRESH_FAILED');
+  }
+  return data.data;
+});
+
 /**
  * Authorization 헤더를 한 곳에서만 만든다.
  * 토큰 출처는 services/authToken.js 하나뿐이라 Core/Agent 가 같은 토큰을 쓴다.
@@ -50,7 +85,11 @@ async function buildAuthHeaders(endpoint) {
 }
 
 // 공통 fetch 함수
-export const apiRequest = async (endpoint, options = {}) => {
+//
+// 401 을 받으면 refresh 를 1회 시도하고 원래 요청을 1회만 재시도한다.
+// refresh 는 authToken 모듈에서 single-flight 로 묶이므로, 동시에 여러 요청이
+// 401 을 받아도 실제 refresh 요청은 1회만 나간다.
+export const apiRequest = async (endpoint, options = {}, { allowRefresh = true } = {}) => {
   const url = `${API_BASE_URL}${endpoint}`;
 
   const defaultHeaders = {
@@ -73,9 +112,21 @@ export const apiRequest = async (endpoint, options = {}) => {
     const data = await response.json();
 
     if (!response.ok) {
-      // 401 계열은 세션 만료로 보고 로컬 토큰을 정리한다(값은 로그하지 않는다).
-      // 화면 이동은 호출한 화면이 error_code 를 보고 결정한다.
       if (response.status === 401) {
+        // refresh 로 회복할 수 있는 경우에만 1회 재시도한다.
+        // allowRefresh=false 로 재귀 호출하므로 재시도는 최대 1번뿐이다.
+        const canRetry =
+          allowRefresh && !isPublicEndpoint(endpoint) && !isAutoRefreshExcluded(endpoint);
+
+        if (canRetry) {
+          const refreshed = await refreshAccessToken();
+          if (refreshed) {
+            return apiRequest(endpoint, options, { allowRefresh: false });
+          }
+        }
+
+        // 회복 불가. 로컬 세션을 정리한다(값은 로그하지 않는다).
+        // 화면 이동은 호출한 화면이 error_code 를 보고 결정한다.
         await handleExpiredSession();
       }
       throw {

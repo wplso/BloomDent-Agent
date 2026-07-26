@@ -6,6 +6,7 @@ const { computeContextHash } = require('./contextSnapshotService');
 const { buildDentalPassPublicSnapshot, DENTAL_PASS_DISCLAIMER } = require('../shared/dentalPassPublicSnapshot');
 const { generateShareToken, hashShareToken, isValidTokenFormat } = require('../shared/dentalPassToken');
 const { ActiveDentalPassLimitError, DentalPassTokenCollisionError } = require('../repositories/dentalPassRepository');
+const { buildShareUrl } = require('../config/publicUrlConfig');
 
 const MAX_ACTIVE_DENTAL_PASSES = 3;
 const MAX_TOKEN_GENERATION_ATTEMPTS = 5;
@@ -85,10 +86,15 @@ async function createDentalPass({ sessionId, userId, expiresInHours }, deps = {}
         maxActivePasses: MAX_ACTIVE_DENTAL_PASSES,
       });
 
+      const sharePath = `/dental-pass/${rawToken}`;
       return {
         pass_id: passId,
         share_token: rawToken,
-        share_path: `/api/dental-pass/${rawToken}`,
+        // 사람이 읽는 공개 페이지 경로. API 경로(/api/dental-pass)와 분리한다.
+        share_path: sharePath,
+        // 앱이 호스트를 임의로 조립하지 않도록 서버가 완성해서 내려준다.
+        // PUBLIC_APP_BASE_URL 이 없으면 null 이고, 앱은 공유를 차단하고 안내만 한다.
+        share_url: buildShareUrl(sharePath),
         expires_at: expiresAt.toISOString(),
         status: 'active',
       };
