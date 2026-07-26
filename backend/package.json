@@ -58,7 +58,9 @@
     "test:shopify-cart-controller": "node agent/controllers/shopifyCartController.test.js",
     "test:core-auth": "node middleware/coreAuth.test.js",
     "test:refresh-token": "node auth/refreshTokenService.test.js",
-    "test:chat-history": "node agent/controllers/chatHistoryController.test.js"
+    "test:chat-history": "node agent/controllers/chatHistoryController.test.js",
+    "test:dental-pass-page": "node agent/shared/dentalPassPageRenderer.test.js",
+    "test:public-url-config": "node agent/config/publicUrlConfig.test.js"
   },
   "keywords": [
     "express",

@@ -76,7 +76,7 @@ export default function DentalPassScreen({ route, navigation }) {
   }, [phase, pass]);
 
   const link = useMemo(
-    () => (pass?.share_path ? buildDentalPassUrl(pass.share_path) : null),
+    () => (pass?.share_path ? buildDentalPassUrl(pass.share_path, undefined, pass.share_url) : null),
     [pass],
   );
 
@@ -96,6 +96,8 @@ export default function DentalPassScreen({ route, navigation }) {
       setPass({
         pass_id: data?.pass_id,
         share_path: data?.share_path,
+        // 서버가 완성해 준 공개 URL(있으면 이쪽이 우선). 화면에 표시하지 않는다.
+        share_url: data?.share_url || null,
         expires_at: data?.expires_at,
       });
       setPhase('active');

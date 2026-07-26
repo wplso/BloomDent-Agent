@@ -151,7 +151,7 @@ async function run() {
 
     assert.strictEqual(typeof result.pass_id, 'string');
     assert.strictEqual(typeof result.share_token, 'string');
-    assert.strictEqual(result.share_path, `/api/dental-pass/${result.share_token}`);
+    assert.strictEqual(result.share_path, `/dental-pass/${result.share_token}`);
     assert.strictEqual(result.expires_at, '2026-07-23T00:00:00.000Z');
     assert.strictEqual(result.status, 'active');
   });

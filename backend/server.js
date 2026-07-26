@@ -29,6 +29,7 @@ const aiRoutes = require('./routes/ai');
 const surveyDetailRoutes = require('./routes/survey_detail');
 const agentRoutes = require('./routes/agent');
 const dentalPassPublicRoutes = require('./routes/dentalPassPublic');
+const dentalPassPageRoutes = require('./routes/dentalPassPage');
 
 
 app.use('/api', apiRoutes);
@@ -45,6 +46,13 @@ app.use('/api/agent', agentRoutes);
 // Dental Pass 공개 조회 — "/api/agent만 인증" 원칙에 대한 명시적 예외
 // (routes/dentalPassPublic.js 상단 주석 참고).
 app.use('/api/dental-pass', dentalPassPublicRoutes);
+// 사람이 읽는 공개 페이지. API(JSON)와 경로를 분리한다.
+app.use('/dental-pass', dentalPassPageRoutes);
+
+// 공개 페이지가 검색엔진에 색인되지 않도록 한다(페이지 자체도 noindex 메타 포함).
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain').send('User-agent: *\nDisallow: /dental-pass/\n');
+});
 
 // 루트 경로
 app.get('/', (req, res) => {

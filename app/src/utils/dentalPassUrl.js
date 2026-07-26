@@ -53,7 +53,22 @@ export function deriveOriginFromApiBaseUrl(apiBaseUrl) {
  * @returns {{ url: string|null, shareable: boolean, reason: string|null }}
  *   reason: 'MISSING_BASE_URL' | 'LOCAL_ONLY' | 'INSECURE_SCHEME' | null
  */
-export function buildDentalPassUrl(sharePath, config = Config) {
+export function buildDentalPassUrl(sharePath, config = Config, serverShareUrl = null) {
+  // 0순위: 서버가 완성해 준 share_url.
+  // 앱이 호스트를 조립하지 않는 것이 원칙이고, 서버는 PUBLIC_APP_BASE_URL 을
+  // production 에서 HTTPS 로 강제하므로 이 값이 가장 신뢰할 수 있다.
+  if (typeof serverShareUrl === 'string' && serverShareUrl.trim() !== '') {
+    const url = serverShareUrl.trim();
+    const host = parseHost(url);
+    if (!/^https:\/\//i.test(url)) {
+      return { url, shareable: false, reason: 'INSECURE_SCHEME' };
+    }
+    if (isLocalHost(host)) {
+      return { url, shareable: false, reason: 'LOCAL_ONLY' };
+    }
+    return { url, shareable: true, reason: null };
+  }
+
   if (typeof sharePath !== 'string' || !sharePath.startsWith('/')) {
     return { url: null, shareable: false, reason: 'MISSING_BASE_URL' };
   }

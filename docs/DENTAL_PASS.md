@@ -148,17 +148,68 @@
 차단 시 공유 버튼은 `disabled` 이고 이유를 한국어로 안내한다.
 잘못된 링크를 상대방에게 보내 "안 열린다"는 상황을 만들지 않기 위함이다.
 
+## 공개 웹페이지 (이번 단계 신규)
+
+`GET /dental-pass/:shareToken` — 사람이 읽는 HTML.
+API(`/api/dental-pass/:shareToken`, JSON)와 **경로를 분리**했다.
+
+- 프레임워크를 추가하지 않고 Express 에서 문자열 템플릿으로 렌더링한다.
+- **`<script>` 가 하나도 없다.** 그래서 CSP 를 `script-src 'none'` 으로 완전히 막는다.
+- 모든 동적 값은 `escapeHtml()` 을 거친다(XSS 방어).
+- share token 을 페이지 본문에 절대 출력하지 않는다.
+- 외부 링크·폰트·이미지·analytics 가 0개다(개인정보 자동 수집 없음).
+- 모바일 반응형 + 인쇄용 CSS(`@media print`).
+- `noindex` 메타 + `robots.txt` 로 검색 색인을 차단한다.
+
+상태별 응답:
+
+| 상태 | HTTP | 문구 |
+| --- | --- | --- |
+| active | 200 | 분석 요약 표 + 유효기간 + 진단 대체 아님 고지 |
+| expired | 410 | "유효기간이 지났습니다" |
+| revoked | 410 | "환자가 공유를 철회했습니다" |
+| not found | 404 | "요청하신 정보를 찾을 수 없습니다" |
+
+### 보안 헤더
+
+```
+Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';
+  img-src 'none'; font-src 'none'; script-src 'none'; connect-src 'none';
+  form-action 'none'; frame-ancestors 'none'; base-uri 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+Cache-Control: no-store, no-cache, must-revalidate, private
+```
+
+`style-src 'unsafe-inline'` 만 허용하는 이유: 단일 `<style>` 블록을 쓰기 때문이다.
+script 가 아예 없으므로 실질적인 실행 위험은 없다.
+
+### 공개 URL 계약
+
+백엔드가 `PUBLIC_APP_BASE_URL` 로 **`share_url` 을 완성해서** 내려준다.
+앱이 호스트를 조립하지 않는다.
+
+```jsonc
+{ "pass_id": "...", "share_token": "...",
+  "share_path": "/dental-pass/<token>",
+  "share_url": "https://pass.example.com/dental-pass/<token>",  // 없으면 null
+  "expires_at": "...", "status": "active" }
+```
+
+`PUBLIC_APP_BASE_URL` 검증 규칙(`agent/config/publicUrlConfig.js`):
+production 은 HTTPS 공인 호스트 필수, userinfo/query/fragment/경로 금지,
+trailing slash 정규화. 위반 시 서버가 기동하지 않는다.
+
 ## 현재 blocker / 미구현
 
-1. **공개 배포 URL 이 없다.** `DENTAL_PASS_PUBLIC_BASE_URL` 이 비어 있고
-   개발 `API_BASE_URL` 은 `10.0.2.2` 라, 지금은 **실제 외부 공유가 불가능**하다.
-   앱은 이를 감지해 공유를 차단하고 안내만 한다. 공개 도메인 + HTTPS 배포가
-   선행돼야 한다.
+1. **공개 배포 도메인이 없다.** 페이지와 URL 계약은 준비됐지만 실제 HTTPS 배포가
+   아직이라 외부 공유가 불가능하다. 앱은 이를 감지해 공유를 차단하고 안내만 한다.
+   배포 옵션 비교와 준비 목록은 `docs/DEPLOYMENT_PUBLIC_DENTAL_PASS.md` 참고.
 2. **QR 코드 없음.** 새 네이티브 의존성(`react-native-qrcode-svg` 등)이 필요해
    임의로 추가하지 않았다.
 3. **딥링크 없음.** URL scheme / App Links 설정과 배포 도메인 검증이 필요하다.
 4. **클립보드 복사 없음.** `@react-native-clipboard/clipboard` 는 미설치이며,
    RN core 의 `Clipboard` 는 deprecated 다. 대신 core `Share` 로 공유 시트를 띄우고,
    복사는 시트 안의 "복사" 항목으로 처리한다(새 의존성 0개).
-5. **공개 조회 웹 페이지 없음.** 현재 `GET /api/dental-pass/:token` 은 JSON 을
-   반환한다. 치과에서 링크를 열면 사람이 읽을 수 있는 화면이 필요하다.
+5. **QR 코드·딥링크 없음** (위 2·3 참고).
