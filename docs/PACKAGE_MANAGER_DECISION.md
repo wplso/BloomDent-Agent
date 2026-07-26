@@ -1,16 +1,18 @@
-# 패키지 매니저 현황과 권장안
+# 패키지 매니저 결정 — npm
 
-`app/` 에 `package-lock.json` 과 `yarn.lock` 이 **둘 다 추적**되고 있다.
-이 문서는 현황·근거·권장안을 정리한다. **아직 어느 쪽도 삭제하지 않았다.**
+**결정: npm 이 정본이다.** `app/yarn.lock` 을 제거하고 양쪽 `package.json` 에
+`packageManager: "npm@11.16.0"` 을 명시했다.
 
-## 현황
+이 문서는 그 판단 근거와 실행한 조치를 남긴다.
+
+## 결정 이후 상태
 
 | 항목 | backend | app |
 | --- | --- | --- |
-| `package-lock.json` | 추적 (2026-07 정상화) | 추적 |
-| `yarn.lock` | 없음 | **추적** |
-| `packageManager` 필드 | 없음 | 없음 |
-| CI/배포 명령 | `npm install` / `npm ci` | (기존 CI 없음) |
+| `package-lock.json` | 추적 | 추적 |
+| `yarn.lock` | 없음 | **제거함** |
+| `packageManager` 필드 | `npm@11.16.0` | `npm@11.16.0` |
+| CI 설치 명령 | `npm ci` | `npm ci` |
 
 ## 근거
 
@@ -54,25 +56,28 @@ use-latest-callback   → prepare: yarn build
 결과적으로 npm 만 썼는데도 `yarn.lock` 이 diff 에 나타나, 매번 수동으로
 되돌려야 했다. 두 lockfile 공존은 실질적인 유지보수 비용이다.
 
-## 권장안 — npm 으로 일원화
+## 결정을 확정한 추가 근거 (2026-07-26)
 
-근거상 npm 이 사실상의 정본이다. 다만 `app/README.md` 가 yarn 명령을 함께
-안내하고 있어 "명시적 팀 결정"이라고 단정하기에는 한 가지 근거가 어긋난다.
-추적 파일을 임의로 지우지 않기 위해 **삭제는 보류하고 권장안만 남긴다.**
+이전 판단에서는 `app/README.md` 가 yarn 명령을 함께 안내한다는 이유로 보류했다.
+그 사이 결정적인 근거가 확인됐다.
 
-승인 시 수행할 절차:
+1. **`yarn.lock` 이 이미 깨져 있었다.** `react-native-keychain` 이 커밋된
+   `yarn.lock` 에 **없었다**. 즉 그 시점에 `yarn install` 을 실행하면 인증 토큰
+   저장 모듈이 빠진 트리가 만들어지고, 앱이 기동 중 `migrateLegacyTokens()` 에서
+   깨진다. lockfile 로서 이미 기능하지 않는 상태였다.
+2. **CI 4종이 모두 `npm ci` 로 병합돼 있었다.** 저장소의 실행 기준이 npm 으로
+   확정된 상태였다.
+3. **README 의 yarn 명령은 RN 템플릿 보일러플레이트**였다. 같은 문서에 npm
+   명령이 나란히 있었고 프로젝트 고유의 선택을 나타내지 않았다.
+4. 이번에 이미지 크롭 라이브러리를 추가하면서 두 lockfile 의 괴리가 더 벌어질
+   상황이었다.
+
+## 실행한 조치
 
 ```bash
-# 1) yarn.lock 제거
-git rm app/yarn.lock
-
-# 2) package.json 에 정본 명시 (Corepack 이 강제해 준다)
-#    "packageManager": "npm@11.16.0"
-
-# 3) app/README.md 의 yarn 명령 제거 또는 npm 으로 통일
-
-# 4) 설치 재현성 확인
-cd app && npm ci && npx jest
+git rm --cached app/yarn.lock        # 추적 해제 + 파일 삭제
+# app/package.json, backend/package.json 에 packageManager 추가
+# app/README.md 의 yarn 명령 제거
 ```
 
 기대 효과:
@@ -87,7 +92,10 @@ CI 의 `npm ci` 를 `yarn install --frozen-lockfile` 로 바꾸며 backend 와 a
 
 ## 현재 상태
 
-- **결정 대기 중.** 어느 lockfile 도 삭제하지 않았다.
-- CI 는 npm 기준으로 동작한다(`npm ci`).
-- `yarn.lock` 이 stale 하므로, 지금 `yarn install` 을 실행하면 `npm ci` 와
-  **다른 의존성 트리**가 만들어질 수 있다. 그 전까지는 npm 만 사용할 것.
+- ✅ `app/yarn.lock` 제거 완료
+- ✅ `packageManager: "npm@11.16.0"` 명시 (Corepack 이 다른 매니저 사용을 막는다)
+- ✅ `app/README.md` 의 yarn 명령 제거
+- ✅ CI 는 `npm ci` 만 사용
+- ✅ `npm ci` 로 931 패키지 설치 후 Android 빌드·실행 확인
+
+**앞으로 `yarn` 을 사용하지 않는다.** 의존성 추가는 `npm install` 로만 한다.

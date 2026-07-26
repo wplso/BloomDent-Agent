@@ -20,14 +20,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { detectLips } from '../services/lipDetectionService';
-
-// ✅ 안전하게 ImageManipulator import (네이티브 모듈이 없을 수 있음)
-let ImageManipulator = null;
-try {
-  ImageManipulator = require('react-native-image-manipulator').default;
-} catch (error) {
-  console.warn('⚠️ react-native-image-manipulator를 불러올 수 없습니다:', error);
-}
+import { cropImage, FALLBACK_REASON } from '../services/imageCropService';
+import {
+  toSourcePixels,
+  buildLipCropRect,
+  evaluateDetection,
+} from '../utils/lipCropGeometry';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -37,7 +35,7 @@ const POSITION_LABELS = {
   front: '앞니',
 };
 
-// ✅ 실제 이미지 크기 가져오기 (ImageManipulator가 사용하는 원본 기준)
+// 실제 원본 이미지 크기. 크롭 좌표는 이 크기를 기준으로 계산한다.
 const getRealImageSize = uri =>
   new Promise((resolve, reject) => {
     Image.getSize(
@@ -179,255 +177,76 @@ export default function CameraGuideComponent({ position, onCapture, onClose }) {
   }, []);
 
   // ✅ 입술 영역 크롭 (crop rectangle 완전 방어)
+  // 입술 영역 크롭.
+  //
+  // 좌표 계산은 utils/lipCropGeometry(순수 함수), 실제 크롭은
+  // services/imageCropService(어댑터)가 담당한다. 이 컴포넌트는 네이티브
+  // 크롭 라이브러리를 직접 import 하지 않는다.
+  //
+  // 어떤 실패도 촬영·업로드 흐름을 중단시키지 않는다. 크롭에 실패하면
+  // 원본 이미지를 그대로 쓰고 사유만 내부 enum 으로 남긴다.
   const cropLipArea = useCallback(
     async (photoPath, rawWidth, rawHeight) => {
+      let sourceWidth = rawWidth;
+      let sourceHeight = rawHeight;
+
+      // 실제 원본 크기를 우선 사용한다(VisionCamera 값과 다를 수 있다).
       try {
-        // ImageManipulator 모듈 체크
-        if (!ImageManipulator) {
-          console.warn('⚠️ ImageManipulator 모듈이 없습니다 - 원본 반환');
-          return photoPath;
-        }
-
-        if (typeof ImageManipulator.manipulate !== 'function') {
-          console.warn('⚠️ ImageManipulator.manipulate 함수가 없습니다 - 원본 반환');
-          return photoPath;
-        }
-
-        let imageWidth = rawWidth;
-        let imageHeight = rawHeight;
-
-        // 실제 원본 크기 우선 사용
-        try {
-          const realSize = await getRealImageSize(photoPath);
-          imageWidth = realSize.width;
-          imageHeight = realSize.height;
-        } catch (e) {
-          console.warn(
-            '⚠️ Image.getSize 실패, VisionCamera width/height 사용',
-            e?.message,
-          );
-        }
-
-        if (!imageWidth || !imageHeight) {
-          console.warn('⚠️ 이미지 크기 알 수 없음 - 원본 반환');
-          return photoPath;
-        }
-
-        const result = await detectLips(photoPath);
-        let cropX;
-        let cropY;
-        let cropWidth;
-        let cropHeight;
-        let useLipDetection = false;
-
-        if (
-          result.success &&
-          result.data?.faceDetected &&
-          Array.isArray(result.data.lipPoints) &&
-          result.data.lipPoints.length > 0
-        ) {
-          // 입술 검출 성공 - 입술 영역 기준으로 크롭
-          const detectedLipPoints = result.data.lipPoints;
-          const detectedImageWidth = result.data.width || imageWidth;
-          const detectedImageHeight = result.data.height || imageHeight;
-
-          const scaleX = imageWidth / detectedImageWidth;
-          const scaleY = imageHeight / detectedImageHeight;
-
-          const scaledLipPoints = detectedLipPoints.map(p => ({
-            x: p.x * scaleX,
-            y: p.y * scaleY,
-          }));
-
-          const xs = scaledLipPoints.map(p => p.x);
-          const ys = scaledLipPoints.map(p => p.y);
-          const minX = Math.min(...xs);
-          const maxX = Math.max(...xs);
-          const minY = Math.min(...ys);
-          const maxY = Math.max(...ys);
-
-          if (
-            !isFinite(minX) ||
-            !isFinite(maxX) ||
-            !isFinite(minY) ||
-            !isFinite(maxY)
-          ) {
-            console.warn('⚠️ 입술 좌표 이상 - 가이드라인 기준으로 크롭');
-            // 입술 좌표가 이상하면 가이드라인 기준으로 크롭하도록 fallback
-            useLipDetection = false;
-          } else {
-            const lipWidth = maxX - minX;
-            const lipHeight = maxY - minY;
-            const lipCenterX = (minX + maxX) / 2;
-            const lipCenterY = (minY + maxY) / 2;
-
-            // 가로/세로 여유 공간을 다르게 설정 (세로는 더 작게)
-            const paddingRatioX = 0.2; // 가로 여유 공간 20%
-            const paddingRatioY = 0.1; // 세로 여유 공간 10% (더 타이트하게)
-            const paddingX = lipWidth * paddingRatioX;
-            const paddingY = lipHeight * paddingRatioY;
-            const minCropSize = 80;
-
-            const desiredCropWidth = Math.max(
-              lipWidth + 2 * paddingX,
-              minCropSize,
-            );
-            const desiredCropHeight = Math.max(
-              lipHeight + 2 * paddingY,
-              minCropSize,
-            );
-
-            cropX = lipCenterX - desiredCropWidth / 2;
-            cropY = lipCenterY - desiredCropHeight / 2;
-            cropWidth = desiredCropWidth;
-            cropHeight = desiredCropHeight;
-            useLipDetection = true;
-          }
-        }
-
-        // 입술 검출 실패 또는 좌표 이상 시 가이드라인 위치 기준으로 크롭
-        if (
-          !useLipDetection ||
-          cropX === undefined ||
-          cropY === undefined ||
-          cropWidth === undefined ||
-          cropHeight === undefined
-        ) {
-          console.log(
-            '📐 입술 검출 실패 또는 변수 미정의 - 가이드라인 위치 기준으로 크롭',
-          );
-
-          // 가이드라인 스타일 가져오기 (화면 좌표 기준)
-          const guideStyle = getGuideStyle(position, guideVerticalPosition);
-
-          // 화면 좌표를 이미지 좌표로 변환
-          const screenToImageScaleX = imageWidth / SCREEN_WIDTH;
-          const screenToImageScaleY = imageHeight / SCREEN_HEIGHT;
-
-          // 가이드라인 영역을 이미지 좌표로 변환
-          let guideImageX = guideStyle.left * screenToImageScaleX;
-          let guideImageY = guideStyle.top * screenToImageScaleY;
-          const guideImageWidth = guideStyle.width * screenToImageScaleX;
-          const guideImageHeight = guideStyle.height * screenToImageScaleY;
-
-          // 뒤집힌 상태면 Y 좌표를 뒤집기
-          if (isFlipped) {
-            guideImageY = imageHeight - guideImageY - guideImageHeight;
-          }
-
-          // 여유 공간 추가 (가이드라인보다 조금 더 크게)
-          const paddingRatio = 0.3; // 30% 여유 공간
-          const paddingX = guideImageWidth * paddingRatio;
-          const paddingY = guideImageHeight * paddingRatio;
-
-          cropX = Math.max(0, guideImageX - paddingX);
-          cropY = Math.max(0, guideImageY - paddingY);
-          cropWidth = Math.min(
-            imageWidth - cropX,
-            guideImageWidth + 2 * paddingX,
-          );
-          cropHeight = Math.min(
-            imageHeight - cropY,
-            guideImageHeight + 2 * paddingY,
-          );
-
-          // 최소 크기 보장
-          const minCropSize = 200;
-          if (cropWidth < minCropSize) {
-            cropX = Math.max(0, (imageWidth - minCropSize) / 2);
-            cropWidth = Math.min(minCropSize, imageWidth);
-          }
-          if (cropHeight < minCropSize) {
-            cropY = Math.max(0, (imageHeight - minCropSize) / 2);
-            cropHeight = Math.min(minCropSize, imageHeight);
-          }
-        }
-
-        // 경계 안으로 클램프 (변수가 정의되었는지 확인)
-        if (
-          cropX !== undefined &&
-          cropY !== undefined &&
-          cropWidth !== undefined &&
-          cropHeight !== undefined
-        ) {
-          cropX = Math.max(0, Math.min(cropX, imageWidth - cropWidth));
-          cropY = Math.max(0, Math.min(cropY, imageHeight - cropHeight));
-          cropWidth = Math.min(cropWidth, imageWidth - cropX);
-          cropHeight = Math.min(cropHeight, imageHeight - cropY);
-        } else {
-          console.warn('⚠️ 크롭 변수가 정의되지 않음 - 원본 반환');
-          return photoPath;
-        }
-
-        // 너무 작으면 최소값 보장
-        if (cropWidth < 1 || cropHeight < 1) {
-          console.warn('⚠️ 크롭 영역 너무 작음 - 원본 반환');
-          return photoPath;
-        }
-
-        // 정수로 반올림 후 다시 한 번 경계 체크
-        const originX = Math.floor(cropX);
-        const originY = Math.floor(cropY);
-        const width = Math.floor(cropWidth);
-        const height = Math.floor(cropHeight);
-
-        const isValidCrop =
-          originX >= 0 &&
-          originY >= 0 &&
-          width > 0 &&
-          height > 0 &&
-          originX + width <= imageWidth &&
-          originY + height <= imageHeight;
-
-        if (!isValidCrop) {
-          console.warn('⚠️ 최종 크롭 영역이 이미지 밖입니다 - 원본 반환', {
-            originX,
-            originY,
-            width,
-            height,
-            imageWidth,
-            imageHeight,
-          });
-          return photoPath;
-        }
-
-        console.log('✂️ 최종 크롭 영역:', {
-          originX,
-          originY,
-          width,
-          height,
-          imageWidth,
-          imageHeight,
-        });
-
-        const manipulatedImage = await ImageManipulator.manipulate(
-          photoPath,
-          [
-            {
-              crop: {
-                originX,
-                originY,
-                width,
-                height,
-              },
-            },
-          ],
-          { compress: 0.9, format: 'jpeg' },
-        );
-
-        if (!manipulatedImage?.uri) {
-          console.warn('⚠️ 크롭 결과 URI 없음 - 원본 반환');
-          return photoPath;
-        }
-
-        console.log('✅ 입술 영역 크롭 완료:', manipulatedImage.uri);
-        return manipulatedImage.uri;
-      } catch (error) {
-        console.error('❌ 입술 영역 크롭 오류:', error);
-        return photoPath;
+        const realSize = await getRealImageSize(photoPath);
+        sourceWidth = realSize.width;
+        sourceHeight = realSize.height;
+      } catch (e) {
+        // 크기를 못 얻으면 VisionCamera 값을 그대로 쓴다. 값은 로그하지 않는다.
       }
+
+      const passthrough = (reason) => ({
+        uri: photoPath,
+        width: sourceWidth,
+        height: sourceHeight,
+        wasCropped: false,
+        fallbackReason: reason,
+      });
+
+      if (!sourceWidth || !sourceHeight) {
+        return passthrough(FALLBACK_REASON.INVALID_BOUNDS);
+      }
+
+      let detection;
+      try {
+        detection = await detectLips(photoPath);
+      } catch (e) {
+        return passthrough(FALLBACK_REASON.NO_DETECTION);
+      }
+
+      const evaluated = evaluateDetection(detection);
+      if (!evaluated.ok) {
+        return passthrough(FALLBACK_REASON[evaluated.reason] || FALLBACK_REASON.NO_DETECTION);
+      }
+
+      const scaled = toSourcePixels(detection.data.lipPoints, {
+        detectedWidth: detection.data.width,
+        detectedHeight: detection.data.height,
+        sourceWidth,
+        sourceHeight,
+        coordinateSpace: detection.data.coordinateSpace,
+      });
+      if (!scaled.ok) {
+        return passthrough(FALLBACK_REASON.INVALID_BOUNDS);
+      }
+
+      const built = buildLipCropRect(scaled.points, sourceWidth, sourceHeight);
+      if (!built.ok) {
+        return passthrough(FALLBACK_REASON.INVALID_BOUNDS);
+      }
+
+      return cropImage({
+        uri: photoPath,
+        sourceWidth,
+        sourceHeight,
+        cropRect: built.rect,
+      });
     },
-    [position, guideVerticalPosition, isFlipped],
+    [],
   );
 
   // 자동 촬영 실행
@@ -458,22 +277,26 @@ export default function CameraGuideComponent({ position, onCapture, onClose }) {
         ? photo.path
         : `file://${photo.path}`;
 
-      const croppedPath = await cropLipArea(
-        photoPath,
-        photo.width,
-        photo.height,
-      );
+      const cropped = await cropLipArea(photoPath, photo.width, photo.height);
 
-      const cropRatio = croppedPath !== photoPath ? 0.7 : 1.0;
+      // 크기는 크롭 결과에서 그대로 가져온다.
+      // (이전 구현은 원본 크기에 고정 비율 0.7 을 곱한 값을 보냈는데,
+      //  실제 크롭 크기와 무관한 값이라 잘못된 메타데이터였다)
       const asset = {
-        uri: croppedPath,
-        type: 'image/jpeg',
+        uri: cropped.uri,
+        type: cropped.mimeType || 'image/jpeg',
         fileName: `dental_${position}_${Date.now()}.jpg`,
-        width: Math.round(photo.width * cropRatio),
-        height: Math.round(photo.height * cropRatio),
+        width: cropped.width || photo.width,
+        height: cropped.height || photo.height,
+        // 분석 API 가 크롭 여부를 알 수 있게 함께 전달한다(기존 필드는 그대로 유지).
+        wasCropped: cropped.wasCropped,
       };
 
-      console.log('✅ 자동 촬영 완료 (입술 영역 크롭)');
+      // URI 와 이미지 내용을 로그하지 않는다. 성공 여부와 사유만 남긴다.
+      console.log(
+        '✅ 자동 촬영 완료',
+        cropped.wasCropped ? '(입술 영역 크롭)' : `(원본 사용: ${cropped.fallbackReason})`,
+      );
       if (alignmentTimerRef.current) {
         clearTimeout(alignmentTimerRef.current);
         alignmentTimerRef.current = null;

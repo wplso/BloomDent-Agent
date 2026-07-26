@@ -24,6 +24,7 @@
 | [DEVELOPMENT_RESET.md](docs/DEVELOPMENT_RESET.md) | E2E fixture 초기화, Cloudinary 정리 도구 |
 | [SECURITY_ROTATION.md](docs/SECURITY_ROTATION.md) | Secret 회전 절차, Git history 대응 |
 | [DEPLOYMENT_PUBLIC_DENTAL_PASS.md](docs/DEPLOYMENT_PUBLIC_DENTAL_PASS.md) | 공개 페이지 배포 옵션 비교와 준비 목록 |
+| [IMAGE_CROP_PIPELINE.md](docs/IMAGE_CROP_PIPELINE.md) | 촬영→검출→좌표 정규화→크롭→업로드 흐름과 fallback |
 | [CI.md](docs/CI.md) | GitHub Actions 워크플로 4종 |
 | [PACKAGE_MANAGER_DECISION.md](docs/PACKAGE_MANAGER_DECISION.md) | npm/yarn 현황과 권장안 |
 
@@ -88,16 +89,15 @@ Gemini 는 `GEMINI_API_KEY` 가 있어야만 실제 호출되고, 통합 테스�
 
 ## 패키지 매니저
 
-**npm 을 쓴다.** `app/` 에 `yarn.lock` 이 함께 추적 중이지만 stale 하며,
-정리 여부는 [PACKAGE_MANAGER_DECISION.md](docs/PACKAGE_MANAGER_DECISION.md) 에서
-결정 대기 중이다. 그때까지 `yarn install` 을 실행하지 않는다.
+**npm 만 쓴다.** 양쪽 `package.json` 에 `packageManager: "npm@11.16.0"` 이
+명시돼 있고 `app/yarn.lock` 은 제거했다. 의존성 추가는 `npm install` 로만 한다.
+판단 근거는 [PACKAGE_MANAGER_DECISION.md](docs/PACKAGE_MANAGER_DECISION.md) 참고.
 
 ## 알려진 남은 작업
 
-- RN 0.82 호환 이미지 크롭 라이브러리 교체
-  (현재 `react-native-image-manipulator` 는 Android autolink 에서 제외돼 있고,
-  크롭 없이 원본 이미지를 쓰는 fallback 으로 동작한다)
 - 추천 규칙 확장 및 의료 안전 검토
+- 크롭 영역(padding 비율)의 임상 정확도 검증
+- iOS 실기기 빌드·Keychain·크롭 검증
 - Dental Pass 실제 HTTPS 배포
 - AI 서버 콜백(`POST /api/images/analyze-result`) 서비스 인증
 - appointments 접근 권한 정책

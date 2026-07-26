@@ -1,6 +1,7 @@
 {
   "name": "bloomdent-backend",
   "version": "1.0.0",
+  "packageManager": "npm@11.16.0",
   "description": "BloomDent API Backend with MariaDB",
   "main": "server.js",
   "scripts": {

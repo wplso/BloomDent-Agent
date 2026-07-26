@@ -37,11 +37,8 @@ jobs:
       - name: Jest
         run: npx jest --ci
 
-      # 저장소에는 이전부터 존재하던 lint 경고가 있다(baseline).
-      # 이번 변경으로 error 가 늘지 않았는지만 판정하고, baseline 은 참고로 출력한다.
-      - name: Lint (전체 baseline)
-        continue-on-error: true
-        run: npx eslint . --format stylish
-
-      - name: Lint (신규 error 0건 확인)
-        run: npx eslint . --max-warnings=9999
+      # 저장소에는 이전부터 존재하던 lint error/warning 이 있다(baseline).
+      # `eslint --max-warnings` 는 error 에 영향을 주지 않아 이 용도로 쓸 수 없다.
+      # scripts/lint-gate.js 가 baseline 대비 "증가분"만 실패로 판정한다.
+      - name: Lint (baseline 대비 증가 없음 확인)
+        run: node scripts/lint-gate.js
