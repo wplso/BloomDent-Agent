@@ -1,6 +1,7 @@
 {
   "name": "BloomDent",
   "version": "0.0.1",
+  "packageManager": "npm@11.16.0",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
