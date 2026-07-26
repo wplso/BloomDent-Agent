@@ -7,7 +7,9 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "lint:gate": "node scripts/lint-gate.js",
+    "lint:gate:update": "node scripts/lint-gate.js --update"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "^2.2.0",
