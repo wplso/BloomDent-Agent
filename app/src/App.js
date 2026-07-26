@@ -25,6 +25,7 @@ import PrivacyPolicyScreen from './screens/PrivacyPolicyScreen';
 import ProductRecommendationScreen from './screens/care/ProductRecommendationScreen';
 import CartReviewScreen from './screens/care/CartReviewScreen';
 import DentalPassScreen from './screens/care/DentalPassScreen';
+import AgentChatScreen from './screens/care/AgentChatScreen';
 import { getCurrentUser } from './services/authService';
 import {
   purgeLegacyAuthToken,
@@ -47,6 +48,7 @@ export function CareStack() {
       <Stack.Screen name="ProductRecommendation" component={ProductRecommendationScreen} />
       <Stack.Screen name="CartReview" component={CartReviewScreen} />
       <Stack.Screen name="DentalPass" component={DentalPassScreen} />
+      <Stack.Screen name="AgentChat" component={AgentChatScreen} />
     </Stack.Navigator>
   );
 }

@@ -4,6 +4,7 @@ const agentAuth = require('../middleware/agentAuth');
 const noStoreCache = require('../middleware/noStoreCache');
 const sessionController = require('../agent/controllers/sessionController');
 const messageController = require('../agent/controllers/messageController');
+const chatHistoryController = require('../agent/controllers/chatHistoryController');
 const dentalPassController = require('../agent/controllers/dentalPassController');
 const productRecommendationController = require('../agent/controllers/productRecommendationController');
 const shopifyCartController = require('../agent/controllers/shopifyCartController');
@@ -13,6 +14,10 @@ router.use(agentAuth);
 
 router.post('/sessions', sessionController.createSession);
 router.post('/sessions/:sessionId/messages', messageController.createMessage);
+// 대화 기록 조회(읽기 전용). 의료 대화이므로 캐시에 남기지 않는다.
+router.get('/sessions/:sessionId/messages', noStoreCache, (req, res) =>
+  chatHistoryController.getMessages(req, res)
+);
 router.post('/sessions/:sessionId/dental-pass', noStoreCache, dentalPassController.createDentalPass);
 router.delete('/dental-passes/:passId', noStoreCache, dentalPassController.revokeDentalPass);
 

@@ -157,6 +157,46 @@ export async function createShopifyCart(sessionId, { proposal_hash, items } = {}
 }
 
 /**
+ * POST /agent/sessions/:sessionId/messages
+ *
+ * client_message_id 는 호출한 쪽이 전송 시작 전에 만들어 넘긴다.
+ * 네트워크 실패로 재시도할 때 **같은 값을 그대로** 넘겨야 서버가 중복 Gemini
+ * 호출 없이 기존 결과를 재현한다(멱등성).
+ *
+ * @param {string} sessionId
+ * @param {string} message 사용자 입력(1~2000자)
+ * @param {string} clientMessageId UUID
+ */
+export async function sendAgentMessage(sessionId, message, clientMessageId) {
+  const body = { message };
+  if (clientMessageId) {
+    body.client_message_id = clientMessageId;
+  }
+  return agentFetch('POST', `/agent/sessions/${encodeURIComponent(sessionId)}/messages`, { body });
+}
+
+/**
+ * GET /agent/sessions/:sessionId/messages
+ *
+ * seq_no 오름차순(오래된 → 최신)으로 돌아온다.
+ * 더 과거를 불러오려면 응답의 next_before_seq 를 beforeSeq 로 넘긴다.
+ *
+ * @param {string} sessionId
+ * @param {{ beforeSeq?: number, limit?: number }} [params]
+ */
+export async function getAgentMessages(sessionId, { beforeSeq, limit } = {}) {
+  const query = [];
+  if (beforeSeq !== undefined && beforeSeq !== null) {
+    query.push(`before_seq=${encodeURIComponent(beforeSeq)}`);
+  }
+  if (limit !== undefined && limit !== null) {
+    query.push(`limit=${encodeURIComponent(limit)}`);
+  }
+  const qs = query.length > 0 ? `?${query.join('&')}` : '';
+  return agentFetch('GET', `/agent/sessions/${encodeURIComponent(sessionId)}/messages${qs}`, {});
+}
+
+/**
  * POST /agent/sessions/:sessionId/dental-pass
  * body 는 { consent:true, expires_in_hours? } 만 허용된다(서버가 UNKNOWN_FIELD 로 거부).
  * 응답: { pass_id, share_token, share_path, expires_at, status }
@@ -184,6 +224,8 @@ export default {
   createSession,
   getProductRecommendations,
   createShopifyCart,
+  sendAgentMessage,
+  getAgentMessages,
   createDentalPass,
   revokeDentalPass,
 };

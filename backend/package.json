@@ -57,7 +57,8 @@
     "test:shopify-cart-service": "node agent/services/shopifyCartService.test.js",
     "test:shopify-cart-controller": "node agent/controllers/shopifyCartController.test.js",
     "test:core-auth": "node middleware/coreAuth.test.js",
-    "test:refresh-token": "node auth/refreshTokenService.test.js"
+    "test:refresh-token": "node auth/refreshTokenService.test.js",
+    "test:chat-history": "node agent/controllers/chatHistoryController.test.js"
   },
   "keywords": [
     "express",
