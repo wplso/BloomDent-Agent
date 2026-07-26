@@ -1,0 +1,134 @@
+name: Security CI
+
+# Secret 없이 실행 가능하다. 외부 서비스에 아무것도 전송하지 않는다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: 의존성 취약점 점검
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: backend audit
+        working-directory: backend
+        # 이미 알려진 transitive 취약점으로 파이프라인이 막히지 않도록 high 이상만 실패로 본다.
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: app audit (보고만)
+        working-directory: app
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  secret-scan:
+    name: Secret / 금지 파일 스캔
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 추적되는 .env 검사
+        run: |
+          set -e
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "::error::실제 .env 파일이 추적되고 있습니다."
+            exit 1
+          fi
+          echo "추적되는 .env 없음"
+
+      - name: 금지 파일 검사
+        run: |
+          set -e
+          if git ls-files | grep -E 'node_modules|local\.properties|/build/|\.apk$|\.aab$|\.sql\.gz$|\.dump$'; then
+            echo "::error::커밋되면 안 되는 파일이 추적되고 있습니다."
+            exit 1
+          fi
+          echo "금지 파일 없음"
+
+      - name: 대형 파일 검사
+        run: |
+          set -e
+          # 모델 가중치(.pt/.tflite)는 의도된 대형 파일이라 제외한다.
+          LARGE=$(git ls-files -z \
+            | xargs -0 -I{} sh -c 'test -f "{}" && find "{}" -size +5M' \
+            | grep -vE '\.(pt|pth|onnx|tflite)$' || true)
+          if [ -n "$LARGE" ]; then
+            echo "::warning::5MB 초과 파일:"
+            echo "$LARGE"
+          else
+            echo "5MB 초과 파일 없음(모델 제외)"
+          fi
+
+      - name: 금지 Secret 패턴 스캔
+        # 매치된 값은 출력하지 않고 파일/패턴만 알린다.
+        run: |
+          set -e
+          FAIL=0
+          scan() {
+            NAME="$1"; PATTERN="$2"
+            HITS=$(git grep -lIE "$PATTERN" -- \
+              ':!*.test.js' ':!docs/*' ':!*.example' ':!.github/workflows/*' || true)
+            if [ -n "$HITS" ]; then
+              echo "::error::[$NAME] 다음 파일에서 탐지:"
+              echo "$HITS"
+              FAIL=1
+            fi
+          }
+          scan "Google/Gemini API Key" 'AIza[0-9A-Za-z_-]{30,}'
+          scan "Shopify Token"        'shp(at|ca|pa|ss)_[0-9a-fA-F]{16,}'
+          scan "GitHub PAT"           'gh[pousr]_[0-9A-Za-z]{30,}'
+          scan "AWS Access Key"       'AKIA[0-9A-Z]{16}'
+          scan "Private Key"          'BEGIN [A-Z ]*PRIVATE KEY'
+          scan "Cloudinary URL"       'cloudinary://[0-9]+:[^@]+@'
+          if [ "$FAIL" = "1" ]; then exit 1; fi
+          echo "금지 패턴 탐지 0건"
+
+      - name: docker-compose 에 평문 비밀값이 없는지 검사
+        run: |
+          set -e
+          # ${VAR:-default} 형태의 fallback 기본값에 비밀값이 들어가는 것을 막는다.
+          if grep -nE 'PASSWORD[^\n]*\$\{[A-Z_]+:-[^}]+\}' backend/docker-compose.yml; then
+            echo "::error::docker-compose.yml 의 비밀값에 fallback 기본값이 있습니다."
+            exit 1
+          fi
+          # 필수 표기(${VAR:?...})가 유지되는지 확인
+          grep -q 'MARIADB_ROOT_PASSWORD: \${DB_PASSWORD:?' backend/docker-compose.yml
+          echo "docker-compose 비밀값 구조 정상"
+
+  compose-config:
+    name: docker compose 구조 검증
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 값이 없으면 기동이 실패하는지 확인 (fail-closed)
+        working-directory: backend
+        run: |
+          set -e
+          # DB_PASSWORD 없이 config 가 성공하면 fallback 기본값이 남아 있다는 뜻이다.
+          if docker compose config > /dev/null 2>&1; then
+            echo "::error::DB_PASSWORD 없이도 compose config 가 통과했습니다."
+            exit 1
+          fi
+          echo "DB_PASSWORD 미설정 시 정상적으로 거부됨"
+
+      - name: 더미 값으로 구조 파싱 확인
+        working-directory: backend
+        env:
+          DB_PASSWORD: ci-throwaway-password
+          DB_NAME: bloomdent_ci_test
+          DB_PORT: '3306'
+        run: |
+          set -e
+          docker compose config > /dev/null
+          echo "compose 구조 파싱 정상"

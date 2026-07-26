@@ -1,0 +1,158 @@
+name: Backend CI
+
+# Repository / Environment secrets 없이 실행 가능해야 한다.
+# 외부 API(Gemini / Shopify / Cloudinary)는 전부 비활성 상태로 둔다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  offline-tests:
+    name: 오프라인 단위 테스트
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      # 테스트 전용 더미 값. 실제 Secret 이 아니며 외부로 나가지 않는다.
+      JWT_SECRET: ci-only-test-secret-value-0123456789abcdef
+      JWT_ACCESS_TOKEN_TTL: 30m
+      JWT_ISSUER: bloomdent-agent
+      JWT_AUDIENCE: bloomdent-app
+      REFRESH_TOKEN_TTL_DAYS: '30'
+      # 외부 호출 안전 플래그 — 전부 false
+      SHOPIFY_ENABLED: 'false'
+      RUN_SHOPIFY_INTEGRATION_TEST: 'false'
+      ALLOW_SHOPIFY_CART_MUTATION_TEST: 'false'
+      RUN_GEMINI_INTEGRATION_TEST: 'false'
+      RUN_CLOUDINARY_FIXTURE_DELETE: 'false'
+      ALLOW_EXTERNAL_FIXTURE_DELETE: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 구문 검사
+        run: |
+          set -e
+          for f in $(git ls-files '*.js'); do node --check "$f"; done
+
+      - name: 인증 테스트 (JWT / Refresh / Core / Agent)
+        run: |
+          npm run test:jwt-service
+          npm run test:refresh-token
+          npm run test:agent-auth
+          npm run test:agent-auth-jwt
+          npm run test:auth-flow
+          npm run test:core-auth
+
+      - name: Agent 테스트
+        run: |
+          npm run test:agent-sessions
+          npm run test:agent-cost
+          npm run test:agent-messages
+          npm run test:agent-message-controller
+          npm run test:chat-history
+          npm run test:gemini-adapter
+          npm run test:survey-codebook
+
+      - name: Dental Pass 테스트
+        run: |
+          npm run test:dental-pass-token
+          npm run test:dental-pass-public-snapshot
+          npm run test:dental-pass-service
+          npm run test:dental-pass-controller
+          npm run test:dental-pass-page
+          npm run test:public-url-config
+
+      - name: Shopify mock 테스트 (외부 호출 없음)
+        run: |
+          npm run test:shopify-config
+          npm run test:shopify-variant-mapping
+          npm run test:shopify-expected-skus
+          npm run test:shopify-request-hash
+          npm run test:shopify-safe-error
+          npm run test:shopify-adapter
+          npm run test:shopify-cart-service
+          npm run test:shopify-cart-controller
+
+      - name: 기타 오프라인 테스트
+        run: |
+          npm run test:cavity-locations
+          npm run test:json-parse-error
+          npm run test:no-store-cache
+          npm run test:agent-migration
+          npm run test:migration-scratch-db-guard
+          npm run test:survey-seed
+          npm run test:reset-e2e-fixture
+
+  scratch-db-tests:
+    name: 스크래치 DB 검증
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          # CI 전용 더미 비밀번호. 운영 Secret 이 아니며 이 컨테이너는 job 이
+          # 끝나면 폐기된다. Repository secrets 를 쓰지 않는다.
+          MARIADB_ROOT_PASSWORD: ci-throwaway-password
+          MARIADB_DATABASE: bloomdent_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      NODE_ENV: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: root
+      DB_PASSWORD: ci-throwaway-password
+      # 이름에 test 를 명시해 실 개발 DB 와 혼동되지 않게 한다.
+      DB_NAME: bloomdent_ci_test
+      JWT_SECRET: ci-only-test-secret-value-0123456789abcdef
+      SHOPIFY_ENABLED: 'false'
+      RUN_SHOPIFY_INTEGRATION_TEST: 'false'
+      ALLOW_SHOPIFY_CART_MUTATION_TEST: 'false'
+      RUN_GEMINI_INTEGRATION_TEST: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: Migration 안전성 dry-run
+        run: npm run migrate:agent:check
+
+      - name: 스크래치 DB 재현성 검증
+        # 각 스크립트는 하드코딩된 스크래치 DB 만 생성·검증·삭제한다.
+        run: |
+          npm run verify:migration-scratch-db
+          npm run verify:survey-seed-scratch-db
+          npm run verify:shopify-cart-scratch-db
+          npm run verify:fixture-reset-scratch-db
