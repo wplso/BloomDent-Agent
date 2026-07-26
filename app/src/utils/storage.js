@@ -13,35 +13,28 @@ export const USER_ID_KEY = 'user_id';
 // 정책은 services/authToken.js 의 purgeLegacyAuthToken() 참고.
 export const LEGACY_AUTH_TOKEN_KEY = '@auth_token';
 
-const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
 const isPositiveIntegerLike = (value) => {
   const numeric = Number(value);
   return Number.isSafeInteger(numeric) && numeric > 0;
 };
 
 /**
- * access_token 과 user_id 를 한 번에 저장한다.
- * - 둘 중 하나라도 값이 이상하면 아무것도 저장하지 않는다(부분 저장 금지).
- * - 저장 도중 실패하면 두 키를 모두 지우고 오류를 던진다.
- * - user_id=0 같은 fallback 은 허용하지 않는다.
+ * user_id 를 저장한다.
+ *
+ * access/refresh 토큰은 더 이상 여기에 저장하지 않는다. OS 보안 저장소
+ * (services/secureTokenStore.js)가 담당한다. 이 함수는 비민감 식별자만 다룬다.
+ * user_id=0 같은 fallback 은 허용하지 않는다.
  */
-export const setAuthSession = async ({ accessToken, userId }) => {
-  if (!isNonEmptyString(accessToken)) {
-    throw new Error('AUTH_TOKEN_MISSING');
-  }
+export const setAuthSession = async ({ userId }) => {
   if (!isPositiveIntegerLike(userId)) {
     throw new Error('AUTH_USER_ID_INVALID');
   }
 
   try {
-    await AsyncStorage.multiSet([
-      [ACCESS_TOKEN_KEY, accessToken],
-      [USER_ID_KEY, String(Number(userId))],
-    ]);
+    await AsyncStorage.setItem(USER_ID_KEY, String(Number(userId)));
   } catch (error) {
-    // 절반만 저장된 상태를 남기지 않는다. 토큰 값은 로그하지 않는다.
     try {
-      await AsyncStorage.multiRemove([ACCESS_TOKEN_KEY, USER_ID_KEY]);
+      await AsyncStorage.removeItem(USER_ID_KEY);
     } catch (cleanupError) {
       console.error('인증 세션 정리 오류');
     }
@@ -49,14 +42,9 @@ export const setAuthSession = async ({ accessToken, userId }) => {
   }
 };
 
-export const getAccessToken = async () => {
-  try {
-    return await AsyncStorage.getItem(ACCESS_TOKEN_KEY);
-  } catch (error) {
-    console.error('access token 조회 오류');
-    return null;
-  }
-};
+// ACCESS_TOKEN_KEY 는 이제 "마이그레이션 대상 레거시 키"로만 남는다.
+// 새 코드는 services/secureTokenStore.js 를 쓴다.
+// (services/authToken.js 의 migrateLegacyTokens 가 1회 이전 후 제거한다)
 
 export const getUserId = async () => {
   try {

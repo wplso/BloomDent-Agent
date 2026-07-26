@@ -12,7 +12,7 @@
 // - 요청별 AbortController 타임아웃(약 15s). 자동 retry 없음(특히 POST /shopify-cart).
 // - Token 값은 로그/출력하지 않는다.
 import Config from 'react-native-config';
-import { getAgentAccessToken } from './authToken';
+import { getAgentAccessToken, refreshAccessToken } from './authToken';
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -37,7 +37,13 @@ function makeAgentError(status, errorCode, message, extra = {}) {
 }
 
 // 공통 Agent fetch 래퍼. 자동 retry 없음.
-async function agentFetch(method, endpoint, { body, idempotencyKey, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+// 401 을 받으면 refresh 를 1회 시도하고 원래 요청을 1회만 재시도한다.
+// refresh 는 authToken 에서 single-flight 로 묶이므로 Core API 와 refresh 요청을
+// 공유한다(동시에 여러 401 이 나도 refresh 는 1회).
+//
+// 주의: Cart 생성처럼 부작용이 있는 POST 도 재시도 대상이지만, Idempotency-Key 를
+// 그대로 유지해 보내므로 서버가 중복 생성 없이 같은 결과를 재현한다.
+async function agentFetch(method, endpoint, { body, idempotencyKey, timeoutMs = DEFAULT_TIMEOUT_MS, allowRefresh = true } = {}) {
   const token = await getToken();
   if (!token) {
     // 토큰 없음: 네트워크 요청을 보내지 않고 안전한 인증 오류를 던진다(값 비노출).
@@ -93,6 +99,14 @@ async function agentFetch(method, endpoint, { body, idempotencyKey, timeoutMs = 
 
   if (!json || typeof json !== 'object') {
     throw makeAgentError(response.status || 0, 'INVALID_RESPONSE', '일시적인 오류가 발생했어요. 다시 시도해 주세요.');
+  }
+
+  // 401 이면 refresh 후 1회만 재시도한다(allowRefresh=false 로 재귀하므로 최대 1번).
+  if (response.status === 401 && allowRefresh) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return agentFetch(method, endpoint, { body, idempotencyKey, timeoutMs, allowRefresh: false });
+    }
   }
 
   // 2xx + success:true 만 성공으로 취급한다. data 만 반환(내부 비밀 필드는 백엔드가 이미 제외).

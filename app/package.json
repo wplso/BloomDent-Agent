@@ -24,6 +24,7 @@
     "react-native-fs": "^2.20.0",
     "react-native-image-manipulator": "^1.0.6",
     "react-native-image-picker": "^8.2.1",
+    "react-native-keychain": "^10.0.0",
     "react-native-maps": "^1.20.1",
     "react-native-safe-area-context": "^5.6.2",
     "react-native-screens": "^4.18.0",
