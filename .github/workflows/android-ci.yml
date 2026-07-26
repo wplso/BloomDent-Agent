@@ -93,9 +93,20 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      # gradlew 는 저장소에 100755 로 커밋돼 있어야 한다. 다만 Windows 는
+      # core.fileMode=false 가 기본이라 실행 비트가 조용히 유실될 수 있어
+      # (실제로 그래서 exit 126 으로 실패했다) CI 에서 한 번 더 보장한다.
+      - name: Gradle wrapper 실행 권한 확인
+        working-directory: app/android
+        run: |
+          set -e
+          chmod +x gradlew
+          test -x gradlew
+          echo "gradlew 실행 권한 확인"
+
       - name: assembleDebug
         working-directory: app/android
-        run: ./gradlew assembleDebug --no-daemon --console=plain
+        run: ./gradlew assembleDebug --no-daemon --console=plain --stacktrace
 
       # APK 는 약 150MB 라 보존 기간을 짧게 둔다. 기본은 업로드하지 않고,
       # 수동 실행(workflow_dispatch)일 때만 남긴다.
