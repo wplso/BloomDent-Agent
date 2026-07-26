@@ -55,6 +55,18 @@ jobs:
           fi
           echo "금지 파일 없음"
 
+      - name: 실제 이미지 fixture 추적 검사
+        run: |
+          set -e
+          # 테스트는 합성 좌표만 쓴다. 실제 의료 이미지가 커밋되면 안 된다.
+          IMGS=$(git ls-files -- '*.jpg' '*.jpeg' '*.png' '*.heic' '*.heif'             ':!app/ios/**' ':!app/android/app/src/main/res/**'             ':!**/AppIcon.appiconset/**' || true)
+          if [ -n "$IMGS" ]; then
+            echo "::warning::추적 중인 이미지 파일(검토 필요):"
+            echo "$IMGS"
+          else
+            echo "앱 리소스 외 추적 이미지 없음"
+          fi
+
       - name: 대형 파일 검사
         run: |
           set -e

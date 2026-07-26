@@ -53,6 +53,37 @@ jobs:
           DENTAL_PASS_PUBLIC_BASE_URL=
           EOF
 
+      # 구형 image-manipulator 가 되살아나면 Android 빌드가 다시 깨진다.
+      # (jcenter/AGP 3.3.1 사용 — docs/IMAGE_CROP_PIPELINE.md 참고)
+      - name: 구형 이미지 모듈 미사용 확인
+        working-directory: app
+        run: |
+          set -e
+          if [ -d node_modules/react-native-image-manipulator ]; then
+            echo "::error::react-native-image-manipulator 가 다시 설치됐습니다."
+            exit 1
+          fi
+          if grep -rq "react-native-image-manipulator" src/ 2>/dev/null; then
+            echo "::error::소스에 구형 모듈 참조가 남아 있습니다."
+            exit 1
+          fi
+          echo "구형 이미지 모듈 미사용 확인"
+
+      - name: 크롭 네이티브 모듈 autolink 확인
+        working-directory: app
+        run: |
+          set -e
+          npx react-native config > /tmp/rn-config.json
+          node -e "
+            const c = require('/tmp/rn-config.json');
+            const dep = c.dependencies['@react-native-community/image-editor'];
+            if (!dep || !dep.platforms || !dep.platforms.android) {
+              console.error('image-editor 가 Android autolink 에 없습니다.');
+              process.exit(1);
+            }
+            console.log('image-editor Android autolink 확인');
+          "
+
       - name: Gradle 캐시
         uses: actions/cache@v4
         with:

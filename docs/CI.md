@@ -53,15 +53,30 @@ MariaDB 11.4 service container 를 띄우고 스크래치 DB 검증 4종을 돌�
 
 ## app-ci.yml
 
-`npm ci` → `npx jest --ci` → lint.
+`npm ci` → `npx jest --ci` → `node scripts/lint-gate.js`.
 
-lint 는 두 단계다.
+### lint 게이트 (2026-07-26 수정)
 
-1. **전체 baseline** (`continue-on-error: true`) — 기존 경고를 참고로 출력
-2. **신규 error 0건 확인** — error 가 하나라도 있으면 실패
+처음 작성한 워크플로는 `npx eslint . --max-warnings=9999` 를 게이트로 썼는데
+**이건 의도대로 동작하지 않는다.** `--max-warnings` 는 warning 임계값만 조절하고
+**error 에는 영향을 주지 않는다.** 저장소에는 이전부터 있던 error 3건이 있어
+첫 실행에서 무조건 실패했을 것이다.
 
-저장소에는 이전부터 있던 lint 경고가 있어 전부 실패로 처리하면 CI 가 항상 빨간불이
-된다. 그래서 "새로 error 를 추가하지 않았는가"만 게이트로 삼는다.
+```
+src/components/PhotoAnalysisComponent.js — react-hooks/exhaustive-deps@468
+src/screens/AppointmentScreen.js         — no-dupe-keys@1430, no-dupe-keys@1449
+```
+
+`scripts/lint-gate.js` 로 교체했다. baseline(`scripts/lint-baseline.json`)에 기록된
+error/warning 수와 비교해 **증가분만 실패**로 판정한다.
+
+```bash
+npm run lint:gate          # 검사
+npm run lint:gate:update   # 줄어들었을 때 baseline 갱신
+```
+
+위 error 3건은 이번 작업 범위 밖이라 고치지 않았고 기술부채로 남겼다.
+게이트가 매번 목록을 출력하므로 잊히지 않는다.
 
 ## android-ci.yml
 
@@ -82,7 +97,7 @@ lint 는 두 단계다.
 | job | 내용 |
 | --- | --- |
 | `audit` | backend 는 high 이상 취약점에서 실패, app 은 보고만(기존 RN 의존성 다수) |
-| `secret-scan` | 추적되는 `.env` / 금지 파일 / 대형 파일 / Secret 패턴 |
+| `secret-scan` | 추적되는 `.env` / 금지 파일 / 대형 파일 / Secret 패턴 / **실제 이미지 fixture** |
 | `compose-config` | `DB_PASSWORD` 없이 `docker compose config` 가 **실패해야** 통과 |
 
 Secret 패턴 스캔은 **매치된 값을 출력하지 않고** 파일 경로와 패턴 이름만 알린다.
@@ -123,13 +138,32 @@ node -e "..."   # 이번 작업에서 4개 파일 모두 통과 확인
 `act` 로 로컬 실행은 하지 않았다(Docker-in-Docker service container 와
 Android SDK 설치가 로컬 재현에 부적합).
 
+## 로컬 재현 결과 (2026-07-26)
+
+GitHub CLI 인증이 없고 MCP 도구에도 workflow 실행 조회 기능이 없어 **실제 실행
+로그를 확인하지 못했다.** 대신 각 워크플로와 **같은 명령을 로컬에서 재현**했다.
+
+| 검사 | 결과 |
+| --- | --- |
+| backend `npm ci` (격리 복사본) | ✅ |
+| backend `node --check` 루프 (`set -e`) | ✅ |
+| backend 오프라인 테스트 (`.env` 없이 CI env 만) | ✅ 34/34 |
+| app lint 게이트 | ❌ → **수정함**(위 참고) |
+| app Jest | ✅ |
+| security `npm audit` (backend, high) | ✅ exit 0 |
+| security `.env`/금지 파일/대형 파일 | ✅ |
+| security Secret 패턴 스캔 | ✅ 0건 |
+| security 이미지 fixture 검사 | ✅ 0건 |
+| security compose fail-closed | ✅ 값 없으면 거부 |
+| android 구형 모듈 미사용 / autolink | ✅ |
+| YAML 구조(name/on/jobs, 탭 없음) | ✅ 4개 |
+
 ## 아직 확인되지 않은 것
 
-**이 워크플로들은 아직 GitHub 에서 한 번도 실행된 적이 없다.**
-main 에 push 된 뒤 첫 실행 결과를 확인해야 한다. 특히 다음이 실제 러너에서
-검증되지 않았다.
+로컬에서 재현할 수 없는 항목이다. **GitHub 에서 첫 실행 결과를 확인해야 한다.**
 
 - MariaDB service container 의 health check 타이밍
 - `android-actions/setup-android@v3` 의 SDK 라이선스 자동 수락
 - Gradle 캐시 키 적중률
-- `npm audit --audit-level=high` 가 현재 의존성에서 통과하는지
+- ubuntu 러너에서의 `npm ci` 네이티브 빌드(`bcrypt` 등)
+- Actions 로그에 Secret 이 노출되는지
